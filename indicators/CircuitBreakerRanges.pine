@@ -164,8 +164,8 @@ type AssetProfile
     bool       HasEarlyCloseHolidayRule = true
     bool       Is30SecFix               = true
     bool       HasHalfHourFix           = false
-    string     PostFixSessEt            = SESS_POST_FIX_INDEX
-    string     FixCheckSessEt           = SESS_CHK_INDEX
+    string     PostFixSessEt            = "1600-1700:1234567"
+    string     FixCheckSessEt           = "1545-1605:1234567"
 
 
 type LevelSpec
