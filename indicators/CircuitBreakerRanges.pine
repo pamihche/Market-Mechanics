@@ -144,6 +144,7 @@ bool   inShowLabels      = input.bool(true,        "Show Right-Edge Labels", inl
 int    inRightOffsetBars = input.int(3,            "", minval = 0, maxval = 30, inline = "lblRow", group = GRP_DISPLAY, tooltip = TT_LABELS, active = ( inEnableIndicator and inShowLabels ))
 bool   inShowTable       = input.bool(true,        "Show Info Table",        inline = "tblRow", group = GRP_DISPLAY, active = inEnableIndicator)
 string inTablePos        = input.string("Top Right", "", options = ["Top Right", "Bottom Right", "Top Left", "Bottom Left"], inline = "tblRow", group = GRP_DISPLAY, tooltip = TT_TABLE, active = ( inEnableIndicator and inShowTable ))
+bool   inEnableLogs      = input.bool(false,       "Enable Diagnostic Logs", group = GRP_DISPLAY, active = inEnableIndicator)
 
 
 //====================================================================
@@ -467,26 +468,30 @@ getEtMinutesOfDay(int ts) =>
     ( ( hour(ts, TZ_ET) * 60 ) + minute(ts, TZ_ET) )
 
 
+timestampToSessionDateId(int ts, int rollMinsEt) =>
+    int y    = year(ts, TZ_ET)
+    int m    = month(ts, TZ_ET)
+    int d    = dayofmonth(ts, TZ_ET)
+    int mins = getEtMinutesOfDay(ts)
+
+    int addDays    = ( ( rollMinsEt > 0 ) and ( mins >= rollMinsEt ) ) ? 1 : 0
+    int baseNoonTs = timestamp(TZ_ET, y, m, d + addDays, 12, 0, 0)
+    int dow        = dayofweek(baseNoonTs, TZ_ET)
+
+    if ( dow == dayofweek.saturday )
+        baseNoonTs := timestamp(TZ_ET, y, m, d + addDays + 2, 12, 0, 0)
+    else if ( dow == dayofweek.sunday )
+        baseNoonTs := timestamp(TZ_ET, y, m, d + addDays + 1, 12, 0, 0)
+
+    ( year(baseNoonTs, TZ_ET) * 10000 ) + ( month(baseNoonTs, TZ_ET) * 100 ) + dayofmonth(baseNoonTs, TZ_ET)
+
+
 computeSessionDateId(int barOpenTime, int rollMinsEt) =>
     int dateId = 0
-    if ( timeframe.isintraday )
-        int y    = year(barOpenTime, TZ_ET)
-        int m    = month(barOpenTime, TZ_ET)
-        int d    = dayofmonth(barOpenTime, TZ_ET)
-        int mins = getEtMinutesOfDay(barOpenTime)
-
-        int addDays    = ( ( rollMinsEt > 0 ) and ( mins >= rollMinsEt ) ) ? 1 : 0
-        int baseNoonTs = timestamp(TZ_ET, y, m, d + addDays, 12, 0, 0)
-        int dow        = dayofweek(baseNoonTs, TZ_ET)
-
-        if ( dow == dayofweek.saturday )
-            baseNoonTs := timestamp(TZ_ET, y, m, d + addDays + 2, 12, 0, 0)
-        else if ( dow == dayofweek.sunday )
-            baseNoonTs := timestamp(TZ_ET, y, m, d + addDays + 1, 12, 0, 0)
-
-        dateId := ( year(baseNoonTs, TZ_ET) * 10000 ) + ( month(baseNoonTs, TZ_ET) * 100 ) + dayofmonth(baseNoonTs, TZ_ET)
+    if ( timeframe.isintraday or timeframe.isdaily )
+        dateId := timestampToSessionDateId(barOpenTime, rollMinsEt)
     else
-        dateId := ( year(barOpenTime) * 10000 ) + ( month(barOpenTime) * 100 ) + dayofmonth(barOpenTime)
+        dateId := ( year(barOpenTime, TZ_ET) * 10000 ) + ( month(barOpenTime, TZ_ET) * 100 ) + dayofmonth(barOpenTime, TZ_ET)
     dateId
 
 
@@ -894,21 +899,23 @@ string dailyRawTicker = Profile.UsesOfficialSettle ? ticker.modify(syminfo.ticke
     ignore_invalid_symbol = true
 )
 
-float prevRawClose = request.security(
+[rOpenTime, rClose, prevRClose] = request.security(
     dailyRawTicker,
     "1D",
-    close[1],
+    [time, close, close[1]],
     gaps                  = barmerge.gaps_off,
     lookahead             = barmerge.lookahead_on,
     ignore_invalid_symbol = true
 )
 
-int   barDateEt        = ( year(time, TZ_ET) * 10000 ) + ( month(time, TZ_ET) * 100 ) + dayofmonth(time, TZ_ET)
-int   dOpenDateEt      = na(dOpenTime) ? barDateEt : ( ( year(dOpenTime, TZ_ET) * 10000 ) + ( month(dOpenTime, TZ_ET) * 100 ) + dayofmonth(dOpenTime, TZ_ET) )
-bool  isPreMarketRth   = ( Profile.UsesOfficialRthCls and timeframe.isintraday and ( dOpenDateEt < barDateEt ) )
-float selectedDailyVal = isPreMarketRth ? dClose : prevDClose
+int   dayRollMinsEt    = Profile.UsesOfficialRthCls ? 0 : ET_GLOBEX_MINS
+int   curChartDayId    = computeSessionDateId(time, dayRollMinsEt)
+int   dBarDayId        = na(dOpenTime) ? curChartDayId : timestampToSessionDateId(dOpenTime, dayRollMinsEt)
+int   rBarDayId        = na(rOpenTime) ? curChartDayId : timestampToSessionDateId(rOpenTime, dayRollMinsEt)
+float selectedDailyVal = ( dBarDayId < curChartDayId ) ? dClose : prevDClose
+float selectedRawVal   = ( rBarDayId < curChartDayId ) ? rClose : prevRClose
 float officialDailyFix = na(selectedDailyVal) ? na : math.round_to_mintick(selectedDailyVal)
-float rawDailyClose    = na(prevRawClose) ? na : math.round_to_mintick(prevRawClose)
+float rawDailyClose    = na(selectedRawVal)   ? na : math.round_to_mintick(selectedRawVal)
 
 // 2. Precision 5s Intrabar VWAP & 1m Fallback for Fixing Window
 int    chartSec      = timeframe.in_seconds()
@@ -954,7 +961,6 @@ var table               InfoTable         = na
 var string              LastTablePos      = ""
 
 float activeOuterCbPct = resolveBaseCbPct(Profile, inCbMode, inCustomCbPct, inDecimateCb, inLayoutMode)
-int   curChartDayId    = computeSessionDateId(time, Profile.UsesOfficialRthCls ? 0 : ET_GLOBEX_MINS)
 
 if ( not( na(LastSeenDayId) ) and ( curChartDayId != LastSeenDayId ) )
     PrevChartDayId := LastSeenDayId
@@ -1126,6 +1132,24 @@ if ( inEnableIndicator )
             else
                 bool isCurrent = ( idx == ( totalCycles - 1 ) )
                 synchronizeSessionCycleDrawings(c, Profile, isCurrent, activeOuterCbPct)
+
+        if ( inEnableLogs )
+            log.info(
+                "[CB Ranges] barTime={0} | curChartDayId={1} | dBarDayId={2} | dClose={3} | prevDClose={4} | rClose={5} | prevRClose={6} | officialFix={7} | rawClose={8} | lastMeasFix={9} (day={10}) | activeFix={11} ({12})",
+                str.format_time(time, "yyyy-MM-dd HH:mm", TZ_ET),
+                str.tostring(curChartDayId),
+                str.tostring(dBarDayId),
+                str.tostring(dClose, format.mintick),
+                str.tostring(prevDClose, format.mintick),
+                str.tostring(rClose, format.mintick),
+                str.tostring(prevRClose, format.mintick),
+                str.tostring(officialDailyFix, format.mintick),
+                str.tostring(rawDailyClose, format.mintick),
+                str.tostring(LastMeasuredFix, format.mintick),
+                str.tostring(LastMeasuredDayId),
+                str.tostring(curCycle.FixPrice, format.mintick),
+                curCycle.FixSourceTag
+            )
 
         if ( inShowTable )
             if ( na(InfoTable) or ( LastTablePos != inTablePos ) )
