@@ -2,7 +2,7 @@
 // © PaMihChe
 
 //@version=6
-indicator("Circuit Breaker Ranges", shorttitle = "CB Ranges", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 200, max_bars_back = 5000)
+indicator("Circuit Breaker Ranges", shorttitle = "CB Ranges", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 200)
 
 
 //====================================================================
@@ -11,7 +11,6 @@ indicator("Circuit Breaker Ranges", shorttitle = "CB Ranges", overlay = true, ma
 
 const string TZ_ET                = "America/New_York"
 const int    MAX_BARS_BACK_SAFE   = 4900
-const int    STALE_1D_THRESHOLD_MS = 43200000  // 12h guard if modified ticker lags in Bar Replay
 
 // Post-Fix Intraday Session Windows (ET)
 const string SESS_POST_FIX_INDEX  = "1600-1700:1234567"  // US / JP / Global Indices & Crypto Futures (16:00 ET Fix -> 17:00 ET Halt)
@@ -20,11 +19,11 @@ const string SESS_POST_FIX_FX     = "1500-1700:1234567"  // CME FX / Spot FX (15
 const string SESS_POST_FIX_ENERGY = "1430-1700:1234567"  // NYMEX Energy (14:30 ET Fix -> 17:00 ET Halt)
 const string SESS_POST_FIX_METALS = "1330-1700:1234567"  // COMEX Metals (13:30 ET Fix -> 17:00 ET Halt)
 
-// Pre-Fix Activity Windows (ET) for Early-Close Holiday Detection
-const string SESS_CHK_INDEX       = "1545-1605:1234567"
-const string SESS_CHK_FX          = "1445-1505:1234567"
-const string SESS_CHK_ENERGY      = "1415-1435:1234567"
-const string SESS_CHK_METALS      = "1315-1335:1234567"
+// Pre-Fix Windows (ET) for Scoped 1m Reconstruction & Early-Close Holiday Detection
+const string SESS_CHK_INDEX       = "1500-1600:1234567"
+const string SESS_CHK_FX          = "1400-1500:1234567"
+const string SESS_CHK_ENERGY      = "1400-1430:1234567"
+const string SESS_CHK_METALS      = "1300-1330:1234567"
 
 // CME US Equity Index Rule Windows (ET)
 const string SESS_CME_ETH         = "1800-0930:1234567"
@@ -147,7 +146,6 @@ bool   inShowLabels      = input.bool(true,        "Show Right-Edge Labels", inl
 int    inRightOffsetBars = input.int(3,            "", minval = 0, maxval = 30, inline = "lblRow", group = GRP_DISPLAY, tooltip = TT_LABELS, active = ( inEnableIndicator and inShowLabels ))
 bool   inShowTable       = input.bool(true,        "Show Info Table",        inline = "tblRow", group = GRP_DISPLAY, active = inEnableIndicator)
 string inTablePos        = input.string("Top Right", "", options = ["Top Right", "Bottom Right", "Top Left", "Bottom Left"], inline = "tblRow", group = GRP_DISPLAY, tooltip = TT_TABLE, active = ( inEnableIndicator and inShowTable ))
-bool   inEnableLogs      = input.bool(false,       "Enable Diagnostic Logs", group = GRP_DISPLAY, active = inEnableIndicator)
 
 
 //====================================================================
@@ -165,7 +163,7 @@ type AssetProfile
     bool       Is30SecFix               = true
     bool       HasHalfHourFix           = false
     string     PostFixSessEt            = "1600-1700:1234567"
-    string     FixCheckSessEt           = "1545-1605:1234567"
+    string     FixCheckSessEt           = "1500-1600:1234567"
 
 
 type LevelSpec
@@ -537,6 +535,12 @@ getActiveCmeWindowLabel(AssetProfile profile, bool inPostFix) =>
 // LEVEL GENERATION & DRAWING SYNCHRONIZATION
 //====================================================================
 
+var array<float>  IMP_RATIOS = array.from(0.14, 0.26, 0.40, 0.60, 0.74, 0.86)
+var array<string> IMP_NAMES  = array.from("14% (IMP36)", "26% (IMP24)", "40% (IMP10)", "60% (IMP10)", "74% (IMP24)", "86% (IMP36)")
+var array<float>  SEQ_FIBS   = array.from(0.07, 0.13, 0.20, 0.30, 0.37, 0.43, 0.57, 0.63, 0.70, 0.80, 0.87, 0.93)
+var array<string> SEQ_TAGS   = array.from("7%", "13%", "20%", "30%", "37%", "43%", "57%", "63%", "70%", "80%", "87%", "93%")
+
+
 formatPctTag(float pctVal) =>
     float absPct = math.abs(pctVal)
     string fmt   = ( ( absPct * 100.0 ) % 10.0 != 0.0 ) ? "#.##" : "#.#"
@@ -580,11 +584,9 @@ buildSessionLevels(SessionCycle cycle, AssetProfile profile, string layoutMode, 
                     specs.push(LevelSpec.new(math.round_to_mintick(fix - ( cbWidth * 0.50 )), "-50% CE", LevelRole.MidCe, inCeColor, ceSty, 1, true))
 
                 if ( inShowImpLevels )
-                    array<float>  impRatios = array.from(0.14, 0.26, 0.40, 0.60, 0.74, 0.86)
-                    array<string> impNames  = array.from("14% (IMP36)", "26% (IMP24)", "40% (IMP10)", "60% (IMP10)", "74% (IMP24)", "86% (IMP36)")
-                    for idx = 0 to ( impRatios.size() - 1 )
-                        float  r  = impRatios.get(idx)
-                        string nm = impNames.get(idx)
+                    for idx = 0 to ( IMP_RATIOS.size() - 1 )
+                        float  r  = IMP_RATIOS.get(idx)
+                        string nm = IMP_NAMES.get(idx)
                         specs.push(LevelSpec.new(math.round_to_mintick(fix + ( cbWidth * r )), "+" + nm, LevelRole.InnerImp, inImpColor, impSty, 1, true))
                         specs.push(LevelSpec.new(math.round_to_mintick(fix - ( cbWidth * r )), "-" + nm, LevelRole.InnerImp, inImpColor, impSty, 1, true))
 
@@ -602,11 +604,9 @@ buildSessionLevels(SessionCycle cycle, AssetProfile profile, string layoutMode, 
                     specs.push(LevelSpec.new(math.round_to_mintick(botPrice + ( fullSpan * 0.25 )), "25% CE", LevelRole.MidCe, inCeColor, ceSty, 1, true))
 
                 if ( inShowImpLevels )
-                    array<float>  seqFibs = array.from(0.07, 0.13, 0.20, 0.30, 0.37, 0.43, 0.57, 0.63, 0.70, 0.80, 0.87, 0.93)
-                    array<string> seqTags = array.from("7%", "13%", "20%", "30%", "37%", "43%", "57%", "63%", "70%", "80%", "87%", "93%")
-                    for idx = 0 to ( seqFibs.size() - 1 )
-                        float  f  = seqFibs.get(idx)
-                        string tg = seqTags.get(idx)
+                    for idx = 0 to ( SEQ_FIBS.size() - 1 )
+                        float  f  = SEQ_FIBS.get(idx)
+                        string tg = SEQ_TAGS.get(idx)
                         specs.push(LevelSpec.new(math.round_to_mintick(botPrice + ( fullSpan * f )), tg, LevelRole.InnerImp, inImpColor, impSty, 1, true))
 
         else
@@ -827,109 +827,96 @@ renderInfoTable(table tbl, AssetProfile profile, SessionCycle activeCycle, float
 // DATA REQUESTS & MAIN EXECUTION
 //====================================================================
 
-plot(close, display = display.none)
+calc1mFixExpr(bool is30Sec) =>
+    is30Sec ? math.round_to_mintick(( hlc3 + close ) * 0.5) : math.round_to_mintick(hlc3)
 
-var AssetProfile Profile = detectAssetProfile()
 
-// 1. Official 1D Settlement / Regular Session Daily Close (Works across Historical, Live & Bar Replay)
-string dailyRefTicker = Profile.UsesOfficialSettle ? ticker.modify(syminfo.tickerid, settlement_as_close = settlement_as_close.on) : ( Profile.UsesOfficialRthCls ? ticker.modify(syminfo.tickerid, session = session.regular) : syminfo.tickerid )
+var AssetProfile       Profile           = detectAssetProfile()
+var string             DailyRefTicker    = Profile.UsesOfficialSettle ? ticker.modify(syminfo.tickerid, settlement_as_close = settlement_as_close.on) : ( Profile.UsesOfficialRthCls ? ticker.modify(syminfo.tickerid, session = session.regular) : syminfo.tickerid )
+var int                ChartSec          = timeframe.in_seconds()
+var int                MaxPostFixTfSec   = Profile.HasHalfHourFix ? 1800 : 3600
+var bool               CanDetectPost     = ( timeframe.isintraday and not( na(ChartSec) ) and ( ChartSec <= MaxPostFixTfSec ) )
+var bool               IsOneMinChart     = ( CanDetectPost and ( ChartSec == 60 ) )
+var bool               IsSubMinChart     = ( CanDetectPost and ( ChartSec > 0 ) and ( ChartSec < 60 ) )
+var bool               UseLtf1m          = ( inEnableIndicator and ( inFixMode == FIX_MODE_AUTO ) and CanDetectPost and ( ChartSec > 60 ) )
+var bool               NeedFixCheckWin   = ( inEnableIndicator and ( inFixMode == FIX_MODE_AUTO ) and timeframe.isintraday and ( UseLtf1m or ( inHoldEarlyClose and Profile.HasEarlyCloseHolidayRule ) ) )
+var float              ActiveOuterCbPct  = resolveBaseCbPct(Profile, inCbMode, inCustomCbPct, inDecimateCb, inLayoutMode)
+var array<SessionCycle> Cycles           = array.new<SessionCycle>()
+var table              InfoTable         = na
+var string             LastTablePos      = ""
 
-[dCloseTime0, dClose0, dCloseTime1, dClose1] = request.security(
-    dailyRefTicker,
-    "1D",
-    [time_close, close, time_close[1], close[1]],
-    gaps                  = barmerge.gaps_off,
-    lookahead             = barmerge.lookahead_on,
-    ignore_invalid_symbol = true
-)
+max_bars_back(hlc3, 65)
+max_bars_back(volume, 65)
 
-[rCloseTime0, rClose0, rCloseTime1, rClose1] = request.security(
-    syminfo.tickerid,
-    "1D",
-    [time_close, close, time_close[1], close[1]],
-    gaps                  = barmerge.gaps_off,
-    lookahead             = barmerge.lookahead_on,
-    ignore_invalid_symbol = true
-)
-
-// Select the most recently COMPLETED 1D bar (time_close <= bar open time) — immune to Bar Replay lookahead switching
-bool  useD0            = ( not( na(dCloseTime0) ) and ( dCloseTime0 <= time ) )
-int   dBestCloseTime   = useD0 ? dCloseTime0 : dCloseTime1
-float dBestClose       = useD0 ? dClose0     : dClose1
-
-bool  useR0            = ( not( na(rCloseTime0) ) and ( rCloseTime0 <= time ) )
-int   rBestCloseTime   = useR0 ? rCloseTime0 : rCloseTime1
-float rBestClose       = useR0 ? rClose0     : rClose1
-
-bool  isRefTickerStale = ( not( na(rBestCloseTime) ) and ( na(dBestCloseTime) or ( ( rBestCloseTime - dBestCloseTime ) > STALE_1D_THRESHOLD_MS ) ) )
-float officialDailyFix = na(dBestClose) ? na : math.round_to_mintick(dBestClose)
-float rawDailyClose    = na(rBestClose) ? na : math.round_to_mintick(rBestClose)
-
-// 2. Fixing Price Reconstruction (request.security_lower_tf ONLY when chart > 1m; native on <= 1m)
-int   chartSec        = timeframe.in_seconds()
-int   maxPostFixTfSec = Profile.HasHalfHourFix ? 1800 : 3600
-bool  canDetectPost   = ( timeframe.isintraday and not( na(chartSec) ) and ( chartSec <= maxPostFixTfSec ) )
-bool  useLtf1m        = ( inEnableIndicator and ( inFixMode == FIX_MODE_AUTO ) and canDetectPost and ( chartSec > 60 ) )
-bool  isSubMinChart   = ( canDetectPost and ( chartSec > 0 ) and ( chartSec < 60 ) )
-float barEndFix1m     = na
-
-if ( useLtf1m )
-    [arrHlc3_1m, arrClose_1m] = request.security_lower_tf(
-        syminfo.tickerid,
-        "1",
-        [hlc3, close],
-        ignore_invalid_symbol    = true,
-        ignore_invalid_timeframe = true
-    )
-    int cnt1m = na(arrHlc3_1m) ? 0 : arrHlc3_1m.size()
-    if ( ( cnt1m > 0 ) and ( arrClose_1m.size() == cnt1m ) )
-        float lastHlc3  = arrHlc3_1m.last()
-        float lastClose = arrClose_1m.last()
-        if ( not( na(lastHlc3) ) and not( na(lastClose) ) )
-            barEndFix1m := Profile.Is30SecFix ? math.round_to_mintick(( lastHlc3 + lastClose ) * 0.5) : math.round_to_mintick(lastHlc3)
-else if ( canDetectPost and ( chartSec == 60 ) )
-    barEndFix1m := Profile.Is30SecFix ? math.round_to_mintick(( hlc3 + close ) * 0.5) : math.round_to_mintick(hlc3)
-else if ( isSubMinChart and ( inEnableIndicator and ( inFixMode == FIX_MODE_AUTO ) ) )
-    int   winSec  = Profile.Is30SecFix ? 30 : 60
-    int   winBars = math.min(bar_index + 1, math.max(1, int(math.round(float(winSec) / float(chartSec)))))
-    float sumPV   = 0.0
-    float sumV    = 0.0
-    float sumP    = 0.0
-    for k = 0 to ( winBars - 1 )
-        float p = hlc3[k]
-        float v = nz(volume[k], 0.0)
-        sumP += p
-        if ( v > 0.0 )
-            sumPV += ( p * v )
-            sumV  += v
-    barEndFix1m := ( sumV > 0.0 ) ? math.round_to_mintick(sumPV / sumV) : math.round_to_mintick(sumP / float(winBars))
-
-// 3. Post-Fix Session ("1600-1700" ET, etc.) & New 1D Session ("18:00" ET) Detection
-bool inPostFix       = ( canDetectPost and not( na(time(timeframe.period, Profile.PostFixSessEt, TZ_ET)) ) )
-bool isPostFixStart  = ( inPostFix and not( inPostFix[1] ) and ( bar_index > 0 ) )
-bool isNewDay        = timeframe.change("1D")
-bool inFixCheckWin   = ( timeframe.isintraday and not( na(time(timeframe.period, Profile.FixCheckSessEt, TZ_ET)) ) )
-
-// 4. Cycle Tracking State
-var array<SessionCycle> Cycles       = array.new<SessionCycle>()
-var table               InfoTable    = na
-var string              LastTablePos = ""
-
-float activeOuterCbPct = resolveBaseCbPct(Profile, inCbMode, inCustomCbPct, inDecimateCb, inLayoutMode)
+bool inPostFix      = ( inEnableIndicator and CanDetectPost and not( na(time(timeframe.period, Profile.PostFixSessEt, TZ_ET)) ) )
+bool isPostFixStart = ( inPostFix and not( inPostFix[1] ) and ( bar_index > 0 ) )
+bool isNewDay       = timeframe.change("1D")
 
 if ( inEnableIndicator )
+    // 1. Single 1D Official Settlement / Regular Session Close Request
+    float officialDailyFix = na
+    if ( inFixMode == FIX_MODE_AUTO )
+        [dCloseTime0, dClose0, dClose1] = request.security(
+            DailyRefTicker,
+            "1D",
+            [time_close, close, close[1]],
+            gaps                  = barmerge.gaps_off,
+            lookahead             = barmerge.lookahead_on,
+            ignore_invalid_symbol = true
+        )
+        float selectedDaily = ( not( na(dCloseTime0) ) and ( dCloseTime0 <= time ) ) ? dClose0 : dClose1
+        officialDailyFix   := na(selectedDaily) ? na : math.round_to_mintick(selectedDaily)
+
+    // 2. Scoped Scalar 1m Fix Request (ONLY on > 1m TFs during pre-fix window)
+    bool  inFixCheckWin = ( NeedFixCheckWin and not( na(time(timeframe.period, Profile.FixCheckSessEt, TZ_ET)) ) )
+    float ltfLast1mFix  = na
+
+    if ( UseLtf1m and ( inFixCheckWin or ( bar_index == 0 ) ) )
+        ltfLast1mFix := request.security(
+            syminfo.tickerid,
+            "1",
+            calc1mFixExpr(Profile.Is30SecFix),
+            gaps                  = barmerge.gaps_off,
+            lookahead             = barmerge.lookahead_off,
+            ignore_invalid_symbol = true
+        )
+
     int          cycleCount = Cycles.size()
     SessionCycle curCycle   = ( cycleCount > 0 ) ? Cycles.get(cycleCount - 1) : na
 
-    // A. First bar of Post-Fix Session (e.g. 16:00 ET on NQ): end prior cycle and start new cycle with reconstructed 1m Fix
+    // A. First bar of Post-Fix Session (e.g. 16:00 ET on NQ): end prior cycle and start new cycle
     if ( isPostFixStart )
-        float  prevFix = na
+        float prevFix = na
         if ( not( na(curCycle) ) )
-            prevFix               := curCycle.FixPrice
-            curCycle.EndBarIndex  := bar_index
+            prevFix              := curCycle.FixPrice
+            curCycle.EndBarIndex := bar_index
 
-        float  estFix = not( na(barEndFix1m[1]) ) ? barEndFix1m[1] : ( not( na(close[1]) ) ? math.round_to_mintick(close[1]) : math.round_to_mintick(close) )
-        string estTag = not( na(barEndFix1m[1]) ) ? ( isSubMinChart ? "Fix VWAP" : "Fix 1m" ) : "Fix Close"
+        float  estFix = na
+        string estTag = "Fix Close"
+
+        if ( UseLtf1m and not( na(ltfLast1mFix[1]) ) )
+            estFix := ltfLast1mFix[1]
+            estTag := "Fix 1m"
+        else if ( IsOneMinChart and not( na(hlc3[1]) ) and not( na(close[1]) ) )
+            estFix := Profile.Is30SecFix ? math.round_to_mintick(( hlc3[1] + close[1] ) * 0.5) : math.round_to_mintick(hlc3[1])
+            estTag := "Fix 1m"
+        else if ( IsSubMinChart )
+            int   winSec  = Profile.Is30SecFix ? 30 : 60
+            int   winBars = math.min(bar_index, math.max(1, int(math.round(float(winSec) / float(ChartSec)))))
+            float sumPV   = 0.0
+            float sumV    = 0.0
+            float sumP    = 0.0
+            for k = 1 to winBars
+                float p = hlc3[k]
+                float v = nz(volume[k], 0.0)
+                sumP += p
+                if ( v > 0.0 )
+                    sumPV += ( p * v )
+                    sumV  += v
+            estFix := ( sumV > 0.0 ) ? math.round_to_mintick(sumPV / sumV) : math.round_to_mintick(sumP / float(winBars))
+            estTag := "Fix VWAP"
+        else
+            estFix := not( na(close[1]) ) ? math.round_to_mintick(close[1]) : math.round_to_mintick(close)
 
         float  initFix = estFix
         string initTag = estTag
@@ -937,8 +924,7 @@ if ( inEnableIndicator )
         if ( inFixMode == FIX_MODE_CUSTOM )
             initFix := ( inCustomFixPrice > 0.0 ) ? math.round_to_mintick(inCustomFixPrice) : math.round_to_mintick(close)
             initTag := "Custom"
-        else if ( Profile.UsesOfficialRthCls and not( na(officialDailyFix) ) and not( isRefTickerStale ) )
-            // For US Equities / Cash Indices in post-market (16:00–20:00 ET), RTH 1D close may already be finalized
+        else if ( Profile.UsesOfficialRthCls and not( na(officialDailyFix) ) )
             initFix := officialDailyFix
             initTag := "RTH Close"
 
@@ -966,19 +952,19 @@ if ( inEnableIndicator )
 
     // B. New 1D Trading Day (18:00 ET on CME / RTH Open on Equities) or Initial Chart Bar
     else if ( na(curCycle) or isNewDay )
-        // Case B1: Cycle already opened at 16:00 ET (Post-Fix) -> lock onto official 1D Settlement at 18:00 ET
+        // Case B1: Cycle already opened at 16:00 ET -> lock onto official 1D Settlement at 18:00 ET
         if ( not( na(curCycle) ) and curCycle.StartedAtPostFix and not( curCycle.SettledAtNewDay ) )
             if ( inFixMode == FIX_MODE_CUSTOM )
                 curCycle.FixPrice     := ( inCustomFixPrice > 0.0 ) ? math.round_to_mintick(inCustomFixPrice) : math.round_to_mintick(close)
                 curCycle.FixSourceTag := "Custom"
-            else if ( ( Profile.UsesOfficialSettle or Profile.UsesOfficialRthCls ) and not( na(officialDailyFix) ) and not( isRefTickerStale ) )
+            else if ( ( Profile.UsesOfficialSettle or Profile.UsesOfficialRthCls ) and not( na(officialDailyFix) ) )
                 curCycle.FixPrice     := officialDailyFix
                 curCycle.FixSourceTag := Profile.UsesOfficialSettle ? "SET" : "RTH Close"
             else if ( not( na(curCycle.CapturedFixPrice) ) )
                 curCycle.FixPrice     := curCycle.CapturedFixPrice
                 curCycle.FixSourceTag := curCycle.CapturedFixTag
-            else if ( not( na(rawDailyClose) ) )
-                curCycle.FixPrice     := rawDailyClose
+            else if ( not( na(officialDailyFix) ) )
+                curCycle.FixPrice     := officialDailyFix
                 curCycle.FixSourceTag := "1D Close"
             curCycle.SettledAtNewDay := true
 
@@ -988,10 +974,10 @@ if ( inEnableIndicator )
             bool  prevHadFixWin = true
             bool  enoughBars    = false
             if ( not( na(curCycle) ) )
-                prevFix               := curCycle.FixPrice
-                prevHadFixWin         := curCycle.HadFixWindowActivity
-                enoughBars            := ( ( cycleCount > 1 ) or ( ( bar_index - curCycle.StartBarIndex ) >= 3 ) )
-                curCycle.EndBarIndex  := bar_index
+                prevFix              := curCycle.FixPrice
+                prevHadFixWin        := curCycle.HadFixWindowActivity
+                enoughBars           := ( ( cycleCount > 1 ) or ( ( bar_index - curCycle.StartBarIndex ) >= 3 ) )
+                curCycle.EndBarIndex := bar_index
 
             bool   checkHoliday = ( inHoldEarlyClose and timeframe.isintraday and Profile.HasEarlyCloseHolidayRule and enoughBars )
             bool   holdForHol   = ( checkHoliday and not( prevHadFixWin ) and not( na(prevFix) ) )
@@ -1004,15 +990,9 @@ if ( inEnableIndicator )
             else if ( holdForHol )
                 resolvedFix := prevFix
                 resolvedTag := "Holiday Hold"
-            else if ( ( Profile.UsesOfficialSettle or Profile.UsesOfficialRthCls ) and not( na(officialDailyFix) ) and not( isRefTickerStale ) )
-                resolvedFix := officialDailyFix
-                resolvedTag := Profile.UsesOfficialSettle ? "SET" : "RTH Close"
-            else if ( not( na(rawDailyClose) ) )
-                resolvedFix := rawDailyClose
-                resolvedTag := "1D Close"
             else if ( not( na(officialDailyFix) ) )
                 resolvedFix := officialDailyFix
-                resolvedTag := "1D Close"
+                resolvedTag := Profile.UsesOfficialSettle ? "SET" : ( Profile.UsesOfficialRthCls ? "RTH Close" : "1D Close" )
             else
                 resolvedFix := math.round_to_mintick(close)
                 resolvedTag := "Bar Close"
@@ -1041,7 +1021,7 @@ if ( inEnableIndicator )
 
     // C. Live Settlement Refresh: if CME updates preliminary -> final SET after 18:00 ET, keep active cycle synced
     if ( not( na(curCycle) ) and curCycle.SettledAtNewDay and not( inPostFix ) and not( curCycle.IsHolidayHold ) and ( inFixMode == FIX_MODE_AUTO ) )
-        if ( ( Profile.UsesOfficialSettle or Profile.UsesOfficialRthCls ) and not( na(officialDailyFix) ) and not( isRefTickerStale ) )
+        if ( ( Profile.UsesOfficialSettle or Profile.UsesOfficialRthCls ) and not( na(officialDailyFix) ) )
             curCycle.FixPrice     := officialDailyFix
             curCycle.FixSourceTag := Profile.UsesOfficialSettle ? "SET" : "RTH Close"
 
@@ -1064,22 +1044,7 @@ if ( inEnableIndicator )
                 c.clearDrawings()
             else
                 bool isCurrent = ( idx == ( totalCycles - 1 ) )
-                synchronizeSessionCycleDrawings(c, Profile, isCurrent, activeOuterCbPct, inPostFix)
-
-        if ( inEnableLogs )
-            log.info(
-                "[CB Ranges] barTime={0} | inPostFix={1} | isPostFixStart={2} | isNewDay={3} | officialFix={4} | raw1D={5} | staleRef={6} | est1mPrev={7} | activeFix={8} ({9})",
-                str.format_time(time, "yyyy-MM-dd HH:mm", TZ_ET),
-                str.tostring(inPostFix),
-                str.tostring(isPostFixStart),
-                str.tostring(isNewDay),
-                str.tostring(officialDailyFix, format.mintick),
-                str.tostring(rawDailyClose, format.mintick),
-                str.tostring(isRefTickerStale),
-                str.tostring(barEndFix1m[1], format.mintick),
-                str.tostring(curCycle.FixPrice, format.mintick),
-                curCycle.FixSourceTag
-            )
+                synchronizeSessionCycleDrawings(c, Profile, isCurrent, ActiveOuterCbPct, inPostFix)
 
         if ( inShowTable )
             if ( na(InfoTable) or ( LastTablePos != inTablePos ) )
@@ -1087,7 +1052,7 @@ if ( inEnableIndicator )
                     InfoTable.delete()
                 InfoTable    := table.new(resolveTablePosition(inTablePos), 2, 5, border_width = 1, border_color = #2A2E39FF)
                 LastTablePos := inTablePos
-            renderInfoTable(InfoTable, Profile, curCycle, activeOuterCbPct, inPostFix)
+            renderInfoTable(InfoTable, Profile, curCycle, ActiveOuterCbPct, inPostFix)
         else if ( not( na(InfoTable) ) )
             InfoTable.delete()
             InfoTable := na
