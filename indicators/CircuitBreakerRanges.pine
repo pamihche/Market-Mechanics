@@ -664,7 +664,6 @@ synchronizeSessionCycleDrawings(SessionCycle cycle, AssetProfile profile, bool i
         int  x1            = math.max(cycle.StartBarIndex, minAllowedBar)
         int  x2            = isCurrentSession ? ( last_bar_index + inRightOffsetBars ) : cycle.EndBarIndex
         bool showInnerHere = ( isCurrentSession or inShowHistInner )
-        bool drawLabelsNow = ( isCurrentSession and inShowLabels )
         bool postFixClamp  = ( isCurrentSession and inPostFixNow )
 
         array<LevelSpec> specs = buildSessionLevels(cycle, profile, inLayoutMode, outerCbPct, showInnerHere, postFixClamp)
@@ -691,7 +690,8 @@ synchronizeSessionCycleDrawings(SessionCycle cycle, AssetProfile profile, bool i
                     d.Line.set_style(spec.LineStyle)
                     d.Line.set_width(spec.LineWidth)
 
-                if ( drawLabelsNow and spec.ShowLabel )
+                bool showThisLabel = ( inShowLabels and spec.ShowLabel and ( isCurrentSession or ( spec.Role == LevelRole.Fix ) ) )
+                if ( showThisLabel )
                     string lblText = spec.Tag + "  " + str.tostring(spec.Price, format.mintick)
                     if ( na(d.Label) )
                         d.Label := label.new(
@@ -865,38 +865,48 @@ bool  isRefTickerStale = ( not( na(rBestCloseTime) ) and ( na(dBestCloseTime) or
 float officialDailyFix = na(dBestClose) ? na : math.round_to_mintick(dBestClose)
 float rawDailyClose    = na(rBestClose) ? na : math.round_to_mintick(rBestClose)
 
-// 2. 1-Minute Fixing Price Reconstruction (Free-Plan Compatible — No Seconds Timeframe)
-int    chartSec  = timeframe.in_seconds()
-bool   useLtf1m  = ( inEnableIndicator and ( inFixMode == FIX_MODE_AUTO ) and timeframe.isintraday and not( na(chartSec) ) and ( chartSec > 60 ) )
-string ltfPeriod = useLtf1m ? "1" : timeframe.period
-int    ltfBars   = useLtf1m ? 20000 : 2
+// 2. Fixing Price Reconstruction (request.security_lower_tf ONLY when chart > 1m; native on <= 1m)
+int   chartSec        = timeframe.in_seconds()
+int   maxPostFixTfSec = Profile.HasHalfHourFix ? 1800 : 3600
+bool  canDetectPost   = ( timeframe.isintraday and not( na(chartSec) ) and ( chartSec <= maxPostFixTfSec ) )
+bool  useLtf1m        = ( inEnableIndicator and ( inFixMode == FIX_MODE_AUTO ) and canDetectPost and ( chartSec > 60 ) )
+bool  isSubMinChart   = ( canDetectPost and ( chartSec > 0 ) and ( chartSec < 60 ) )
+float barEndFix1m     = na
 
-[arrHlc3_1m, arrClose_1m] = request.security_lower_tf(
-    syminfo.tickerid,
-    ltfPeriod,
-    [hlc3, close],
-    ignore_invalid_symbol    = true,
-    ignore_invalid_timeframe = true,
-    calc_bars_count          = ltfBars
-)
-
-// Reconstruct the closing 1-minute fixing price of each chart bar so [1] holds the exact pre-session fix
-float barEndFix1m = na
 if ( useLtf1m )
+    [arrHlc3_1m, arrClose_1m] = request.security_lower_tf(
+        syminfo.tickerid,
+        "1",
+        [hlc3, close],
+        ignore_invalid_symbol    = true,
+        ignore_invalid_timeframe = true
+    )
     int cnt1m = na(arrHlc3_1m) ? 0 : arrHlc3_1m.size()
     if ( ( cnt1m > 0 ) and ( arrClose_1m.size() == cnt1m ) )
         float lastHlc3  = arrHlc3_1m.last()
         float lastClose = arrClose_1m.last()
         if ( not( na(lastHlc3) ) and not( na(lastClose) ) )
             barEndFix1m := Profile.Is30SecFix ? math.round_to_mintick(( lastHlc3 + lastClose ) * 0.5) : math.round_to_mintick(lastHlc3)
-else if ( timeframe.isintraday and not( na(chartSec) ) and ( chartSec == 60 ) )
+else if ( canDetectPost and ( chartSec == 60 ) )
     barEndFix1m := Profile.Is30SecFix ? math.round_to_mintick(( hlc3 + close ) * 0.5) : math.round_to_mintick(hlc3)
+else if ( isSubMinChart and ( inEnableIndicator and ( inFixMode == FIX_MODE_AUTO ) ) )
+    int   winSec  = Profile.Is30SecFix ? 30 : 60
+    int   winBars = math.min(bar_index + 1, math.max(1, int(math.round(float(winSec) / float(chartSec)))))
+    float sumPV   = 0.0
+    float sumV    = 0.0
+    float sumP    = 0.0
+    for k = 0 to ( winBars - 1 )
+        float p = hlc3[k]
+        float v = nz(volume[k], 0.0)
+        sumP += p
+        if ( v > 0.0 )
+            sumPV += ( p * v )
+            sumV  += v
+    barEndFix1m := ( sumV > 0.0 ) ? math.round_to_mintick(sumPV / sumV) : math.round_to_mintick(sumP / float(winBars))
 
 // 3. Post-Fix Session ("1600-1700" ET, etc.) & New 1D Session ("18:00" ET) Detection
-int  maxPostFixTfSec = Profile.HasHalfHourFix ? 1800 : 3600
-bool canDetectPost   = ( timeframe.isintraday and not( na(chartSec) ) and ( chartSec <= maxPostFixTfSec ) )
 bool inPostFix       = ( canDetectPost and not( na(time(timeframe.period, Profile.PostFixSessEt, TZ_ET)) ) )
-bool isPostFixStart  = ( inPostFix and not( nz(inPostFix[1], false) ) and ( bar_index > 0 ) )
+bool isPostFixStart  = ( inPostFix and not( inPostFix[1] ) and ( bar_index > 0 ) )
 bool isNewDay        = timeframe.change("1D")
 bool inFixCheckWin   = ( timeframe.isintraday and not( na(time(timeframe.period, Profile.FixCheckSessEt, TZ_ET)) ) )
 
@@ -919,7 +929,7 @@ if ( inEnableIndicator )
             curCycle.EndBarIndex  := bar_index
 
         float  estFix = not( na(barEndFix1m[1]) ) ? barEndFix1m[1] : ( not( na(close[1]) ) ? math.round_to_mintick(close[1]) : math.round_to_mintick(close) )
-        string estTag = not( na(barEndFix1m[1]) ) ? "Fix 1m"       : "Fix Close"
+        string estTag = not( na(barEndFix1m[1]) ) ? ( isSubMinChart ? "Fix VWAP" : "Fix 1m" ) : "Fix Close"
 
         float  initFix = estFix
         string initTag = estTag
