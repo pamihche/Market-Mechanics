@@ -854,15 +854,22 @@ var array<SessionCycle> Cycles           = array.new<SessionCycle>()
 var table               InfoTable        = na
 var string              LastTablePos     = ""
 
+varip bool              HasFetchedDaily       = false
+varip int               LastDailyFetchRefTime = -1
+varip array<int>        CachedCloseTimes      = array.new<int>()
+varip array<float>      CachedCloses          = array.new<float>()
+varip int               Last1mFetchTime       = -1
+varip float             Cached1mFix           = na
+
 bool inCurrTradingDay = isBarInCurrentTradingDay()
 bool inPostFix        = ( inEnableIndicator and CanDetectPost and not( na(time(timeframe.period, Profile.PostFixSessEt, TZ_ET)) ) )
 bool isPostFixStart   = ( inPostFix and not( inPostFix[1] ) and ( bar_index > 0 ) )
 bool isNewDay         = timeframe.change("1D")
 
 if ( inEnableIndicator )
-    // 1. 1m Reconstruction Request — Called ONLY ONCE in the current trading day at Post-Fix start (+ bar 0 registration)
-    float currDayLtf1mFix = na
-    if ( UseLtf1m and ( barstate.isfirst or ( inCurrTradingDay and isPostFixStart ) ) )
+    // 1. 1m Reconstruction Request — Guarded by varip so it executes ONCE on the first tick of Post-Fix start (+ bar 0 registration)
+    float currDayLtf1mFix = Cached1mFix
+    if ( UseLtf1m and ( barstate.isfirst or ( inCurrTradingDay and isPostFixStart and ( Last1mFetchTime != time ) ) ) )
         currDayLtf1mFix := request.security(
             syminfo.tickerid,
             "1",
@@ -872,6 +879,9 @@ if ( inEnableIndicator )
             ignore_invalid_symbol = true,
             calc_bars_count       = 1500
         )
+        if ( inCurrTradingDay and isPostFixStart )
+            Cached1mFix     := currDayLtf1mFix
+            Last1mFetchTime := time
 
     int          cycleCount = Cycles.size()
     SessionCycle curCycle   = ( cycleCount > 0 ) ? Cycles.get(cycleCount - 1) : na
@@ -982,11 +992,9 @@ if ( inEnableIndicator )
     curCycle.SessionHigh := na(curCycle.SessionHigh) ? high : math.max(curCycle.SessionHigh, high)
     curCycle.SessionLow  := na(curCycle.SessionLow)  ? low  : math.min(curCycle.SessionLow,  low)
 
-    // D. Resolve Settlement Prices & Synchronize Drawings on the Last Bar
+    // D. Resolve Settlement Prices & Synchronize Drawings on the Last Bar (varip-guarded so 1D request never fires per tick)
     if ( barstate.islast )
-        array<int>   dCloseTimes = na
-        array<float> dCloses     = na
-        if ( inFixMode == FIX_MODE_AUTO )
+        if ( ( inFixMode == FIX_MODE_AUTO ) and ( not( HasFetchedDaily ) or ( LastDailyFetchRefTime != curCycle.SettleRefTime ) ) )
             [t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, c15, c16, c17, c18, c19, c20, c21, c22, c23, c24] = request.security(
                 DailyRefTicker,
                 "1D",
@@ -996,8 +1004,10 @@ if ( inEnableIndicator )
                 ignore_invalid_symbol = true,
                 calc_bars_count       = 35
             )
-            dCloseTimes := array.from(t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24)
-            dCloses     := array.from(c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, c15, c16, c17, c18, c19, c20, c21, c22, c23, c24)
+            CachedCloseTimes      := array.from(t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24)
+            CachedCloses          := array.from(c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, c15, c16, c17, c18, c19, c20, c21, c22, c23, c24)
+            HasFetchedDaily       := true
+            LastDailyFetchRefTime := curCycle.SettleRefTime
 
         int    totalCycles  = Cycles.size()
         int    firstDrawIdx = math.max(0, totalCycles - inDaysToShow)
@@ -1015,7 +1025,7 @@ if ( inEnableIndicator )
                 c.FixPrice     := priorFix
                 c.FixSourceTag := "Holiday Hold"
             else if ( c.SettledAtNewDay )
-                [matchedFix, _] = resolveDailyFixForTimestamp(dCloseTimes, dCloses, c.SettleRefTime)
+                [matchedFix, _] = resolveDailyFixForTimestamp(CachedCloseTimes, CachedCloses, c.SettleRefTime)
                 if ( not( na(matchedFix) ) )
                     c.FixPrice     := matchedFix
                     c.FixSourceTag := officialTag
@@ -1025,7 +1035,7 @@ if ( inEnableIndicator )
             else
                 // Active cycle still inside today's Post-Fix window (before 18:00 ET)
                 if ( Profile.UsesOfficialRthCls )
-                    [rthFix, rthCloseTs] = resolveDailyFixForTimestamp(dCloseTimes, dCloses, c.SettleRefTime)
+                    [rthFix, rthCloseTs] = resolveDailyFixForTimestamp(CachedCloseTimes, CachedCloses, c.SettleRefTime)
                     if ( not( na(rthFix) ) and not( na(rthCloseTs) ) and ( ( c.SettleRefTime - rthCloseTs ) < 14400000 ) )
                         c.FixPrice     := rthFix
                         c.FixSourceTag := "RTH Close"
