@@ -211,6 +211,7 @@ type SessionCycle
     bool                StartedAtPostFix = false
     bool                SettledAtNewDay  = false
     bool                IsHolidayHold    = false
+    bool                IsInitialBar     = false
     float               SessionHigh      = na
     float               SessionLow       = na
     array<LevelDrawing> LevelDrawings    = na
@@ -807,7 +808,7 @@ get1mFixAtSessionStart(bool is30Sec, int fixStartMinEt) =>
     result
 
 
-resolveDailyFixForTimestamp(array<int> closeTimes, array<float> closes, int refTime) =>
+resolveDailyFixForTimestamp(array<int> closeTimes, array<float> closes, int refTime, int minCloseTime, int invalidCloseTime) =>
     float matchedPrice = na
     int   matchedClose = na
     if ( not( na(closeTimes) ) and not( na(closes) ) )
@@ -815,7 +816,7 @@ resolveDailyFixForTimestamp(array<int> closeTimes, array<float> closes, int refT
         for k = 0 to ( cnt - 1 )
             int   ct = closeTimes.get(k)
             float cl = closes.get(k)
-            if ( not( na(ct) ) and not( na(cl) ) and ( ct <= refTime ) )
+            if ( not( na(ct) ) and not( na(cl) ) and ( ct <= refTime ) and ( ct >= minCloseTime ) and ( ct != invalidCloseTime ) )
                 matchedPrice := math.round_to_mintick(cl)
                 matchedClose := ct
                 break
@@ -843,12 +844,18 @@ var bool                IsLightTable     = ( inTableTheme == TableTheme.Light )
 var table               InfoTable        = na
 var string              LastTablePos     = ""
 
+var int                 HistCutoffCloseTime   = 0
 varip bool              HasFetchedDaily       = false
 varip int               LastDailyFetchRefTime = -1
+varip int               UnclosedHistT0        = -1
+varip float             UnclosedHistC0        = na
 varip array<int>        CachedCloseTimes      = array.new<int>()
 varip array<float>      CachedCloses          = array.new<float>()
 varip int               Last1mFetchTime       = -1
 varip float             Cached1mFix           = na
+
+if ( barstate.ishistory )
+    HistCutoffCloseTime := nz(time_close, time)
 
 bool inCurrTradingDay = isBarInCurrentTradingDay()
 bool inPostFix        = ( inEnableIndicator and CanDetectPost and not( na(time(timeframe.period, Profile.PostFixSessEt, TZ_ET)) ) )
@@ -918,6 +925,7 @@ if ( inEnableIndicator )
             StartedAtPostFix = true,
             SettledAtNewDay  = false,
             IsHolidayHold    = false,
+            IsInitialBar     = false,
             SessionHigh      = high,
             SessionLow       = low
         )
@@ -947,17 +955,20 @@ if ( inEnableIndicator )
                 int prevCloseHrEt = hour(time_close[1], TZ_ET)
                 prevClosedEarly  := ( ( prevCloseHrEt >= 12 ) and ( prevCloseHrEt <= 14 ) )
 
+            float fallbackFix = ( ( bar_index > 0 ) and not( na(close[1]) ) ) ? math.round_to_mintick(close[1]) : math.round_to_mintick(close)
+
             curCycle := SessionCycle.new(
                 StartTime        = time,
                 EndTime          = time,
                 BarCount         = 0,
                 SettleRefTime    = time,
-                FixPrice         = math.round_to_mintick(close),
+                FixPrice         = fallbackFix,
                 CapturedFixPrice = na,
                 PrevFixPrice     = na,
                 StartedAtPostFix = false,
                 SettledAtNewDay  = true,
                 IsHolidayHold    = prevClosedEarly,
+                IsInitialBar     = ( bar_index == 0 ),
                 SessionHigh      = high,
                 SessionLow       = low
             )
@@ -989,6 +1000,22 @@ if ( inEnableIndicator )
             CachedCloses          := array.from(c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, c15, c16, c17, c18, c19, c20, c21, c22, c23, c24)
             HasFetchedDaily       := true
             LastDailyFetchRefTime := curCycle.SettleRefTime
+            if ( barstate.ishistory )
+                UnclosedHistT0 := ( not( na(t0) ) and ( t0 > HistCutoffCloseTime ) ) ? t0 : -1
+                UnclosedHistC0 := ( UnclosedHistT0 > 0 ) ? math.round_to_mintick(c0) : na
+
+        int   latestRefCloseTs = ( CachedCloseTimes.size() > 0 ) ? CachedCloseTimes.get(0) : na
+        float latestRefClosePx = ( CachedCloses.size() > 0 )     ? CachedCloses.get(0)     : na
+        int   chart1DCloseTs   = nz(time_close("1D"))
+        bool  isRefLagging1D   = ( not( Profile.UsesOfficialRthCls ) and ( timeframe.isintraday or timeframe.isdaily ) and not( na(latestRefCloseTs) ) and ( latestRefCloseTs < chart1DCloseTs ) )
+        bool  isReplayStep     = ( not( barstate.ishistory ) and ( isRefLagging1D or ( ( timenow - nz(time_close, time) ) > 3600000 ) ) )
+
+        int invalidCloseTime = -1
+        if ( ( UnclosedHistT0 > 0 ) and ( latestRefCloseTs == UnclosedHistT0 ) )
+            if ( not( Profile.UsesOfficialRthCls ) )
+                invalidCloseTime := UnclosedHistT0
+            else if ( isReplayStep or ( not( na(latestRefClosePx) ) and ( math.round_to_mintick(latestRefClosePx) == UnclosedHistC0 ) and ( last_bar_time > UnclosedHistT0 ) ) )
+                invalidCloseTime := UnclosedHistT0
 
         int totalCycles  = Cycles.size()
         int firstDrawIdx = math.max(0, totalCycles - inDaysToShow)
@@ -1003,15 +1030,19 @@ if ( inEnableIndicator )
             else if ( c.IsHolidayHold and not( na(priorFix) ) )
                 c.FixPrice := priorFix
             else if ( c.SettledAtNewDay )
-                [matchedFix, _] = resolveDailyFixForTimestamp(CachedCloseTimes, CachedCloses, c.SettleRefTime)
-                if ( not( na(matchedFix) ) )
+                int minCloseTs = c.StartedAtPostFix ? c.StartTime : ( ( ( idx > 0 ) and not( Cycles.get(idx - 1).IsInitialBar ) ) ? ( Cycles.get(idx - 1).StartTime + 1 ) : 0 )
+                [matchedFix, matchedCloseTs] = resolveDailyFixForTimestamp(CachedCloseTimes, CachedCloses, c.SettleRefTime, minCloseTs, invalidCloseTime)
+                bool preferCapturedInReplay  = ( isReplayStep and Profile.UsesOfficialSettle and not( na(c.CapturedFixPrice) ) and not( na(matchedCloseTs) ) and ( matchedCloseTs > HistCutoffCloseTime ) )
+                if ( preferCapturedInReplay )
+                    c.FixPrice := c.CapturedFixPrice
+                else if ( not( na(matchedFix) ) )
                     c.FixPrice := matchedFix
                 else if ( not( na(c.CapturedFixPrice) ) )
                     c.FixPrice := c.CapturedFixPrice
             else
                 // Active cycle still inside today's afternoon window (before 18:00 ET)
                 if ( Profile.UsesOfficialRthCls )
-                    [rthFix, rthCloseTs] = resolveDailyFixForTimestamp(CachedCloseTimes, CachedCloses, c.SettleRefTime)
+                    [rthFix, rthCloseTs] = resolveDailyFixForTimestamp(CachedCloseTimes, CachedCloses, c.SettleRefTime, c.StartTime, invalidCloseTime)
                     if ( not( na(rthFix) ) and not( na(rthCloseTs) ) and ( ( c.SettleRefTime - rthCloseTs ) < 14400000 ) )
                         c.FixPrice := rthFix
                     else if ( not( na(c.CapturedFixPrice) ) )
