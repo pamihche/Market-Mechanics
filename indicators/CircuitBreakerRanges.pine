@@ -32,7 +32,7 @@ const string CB_MODE_FULL         = "Auto Full Max Limit"
 const string CB_MODE_HALF         = "Auto Half Max Limit"
 const string CB_MODE_CUSTOM       = "Custom"
 
-const string FIX_MODE_AUTO        = "Auto (Exchange Fix)"
+const string FIX_MODE_AUTO        = "Auto"
 const string FIX_MODE_CUSTOM      = "Custom"
 
 
@@ -73,25 +73,25 @@ enum LevelRole
 // INPUT GROUPS & TOOLTIPS
 //====================================================================
 
-const string GRP_CB         = "Circuit Breaker & Fixing Price"
+const string GRP_CB         = "Circuit Breaker & Equilibrium"
 const string GRP_LEVELS     = "Levels & History"
 const string GRP_DISPLAY    = "Labels & Info Table"
 
 const string TT_ENABLE      = "Master switch for all Circuit Breaker Ranges calculations and chart drawings."
-const string TT_LAYOUT      = "Twin Tower (C2 / IMP): Projects 0–100% dealing ranges above and below the Fixing Price with IMP 10/24/36 subdivisions.\nSingle Range (7-6-7): Projects one -CB to +CB range with Fix at 50% and 7-6-7-10-7-6-7 steps.\nCME Official Limits: Plots exchange hard limit tiers (e.g. ±7%, -13%, -20%)."
+const string TT_LAYOUT      = "Twin Tower (C2 / IMP): Projects 0–100% dealing ranges above and below Equilibrium (EQ) with IMP 10/24/36 subdivisions.\nSingle Range (7-6-7): Projects one -CB to +CB range with EQ at 50% and 7-6-7-10-7-6-7 steps.\nCME Official Limits: Plots exchange hard limit tiers (e.g. ±7%, -13%, -20%)."
 const string TT_CB_PCT      = "Auto Full Max Limit: Uses each asset's full exchange limit (7% US/EU Indices, 8% JP Indices, 10% Metals/Energy/Crypto, 4% FX).\nAuto Half Max Limit: Uses half of the asset's max limit (3.5% US/EU Indices, 4% JP Indices, 5% Metals/Energy/Crypto, 2% FX).\nCustom: Manually specify outer circuit breaker percentage."
 const string TT_DECIMATE    = "Divides the outer circuit breaker percentage by 10 for intraday dealing ranges (e.g. 7.0% -> 0.70%, 3.5% -> 0.35%, 10.0% -> 1.00%, 4.0% -> 0.40%)."
-const string TT_FIX_SRC     = "Auto reconstructs the new Fixing Price at the start of the post-fix session (e.g. 16:00 ET on US Indices) from the closing 1-minute fixing bar, then locks onto official 1D Settlement (SET) at the 18:00 ET new session open."
-const string TT_HOLIDAY     = "Carries forward the prior full trading day's Fixing Price when US markets halt early on holidays without trading through the fixing window."
-const string TT_HIST        = "Number of daily fixing cycles rendered on the chart (1 to 20)."
-const string TT_FIX_LINE    = "Visibility, color, and line style for the central Fixing Price (Equilibrium / Mean Threshold)."
+const string TT_FIX_SRC     = "Auto calculates the new session's Equilibrium (EQ) at the afternoon rollover (e.g. 16:00 ET on US Indices) and locks onto the official 1D settlement price at the 18:00 ET session open."
+const string TT_HOLIDAY     = "Carries forward the prior full trading day's Equilibrium (EQ) when US markets halt early on holidays."
+const string TT_HIST        = "Number of daily sessions rendered on the chart (1 to 20)."
+const string TT_FIX_LINE    = "Visibility, color, and line style for the central Equilibrium (EQ) price."
 const string TT_OUTER_CB    = "Visibility, color, and line style for the outer ±CB circuit breaker boundaries."
 const string TT_CE_LINE     = "Visibility, color, and line style for 50% Consequent Encroachment midpoints."
 const string TT_IMP_LINE    = "Visibility, color, and line style for IMP 10 / 24 / 36 (14%, 26%, 40%, 60%, 74%, 86%) or 7-6-7 internal subdivisions."
 const string TT_ZONE_FILL   = "Highlights the central IMP 10 (40%–60% FLOUT) / 10% liquidity void band inside each range."
 const string TT_HIST_INNER  = "When enabled, renders internal CE and IMP subdivisions on historical sessions in addition to the active session."
 const string TT_LABELS      = "Displays right-edge level tags and prices on the active session, offset N bars to the right of the current candle."
-const string TT_TABLE       = "Displays a compact summary table with auto-detected asset class, active Fixing Price source, CB width, CME window state, and daily breach status."
+const string TT_TABLE       = "Displays a compact summary table with auto-detected asset class, Equilibrium (EQ) price, CB width, session window, and breach status."
 
 
 //====================================================================
@@ -102,19 +102,19 @@ const string TT_TABLE       = "Displays a compact summary table with auto-detect
 bool   inEnableIndicator = input.bool(true,          "Enable Circuit Breaker Ranges", tooltip = TT_ENABLE)
 string inLayoutMode      = input.string(LAYOUT_TWIN, "Range Layout", options = [LAYOUT_TWIN, LAYOUT_SINGLE, LAYOUT_CME], tooltip = TT_LAYOUT, active = inEnableIndicator)
 
-// 1. Circuit Breaker & Fixing Price
+// 1. Circuit Breaker & Equilibrium
 string inCbMode          = input.string(CB_MODE_HALF, "Circuit Breaker %", options = [CB_MODE_HALF, CB_MODE_FULL, CB_MODE_CUSTOM], inline = "cbPct", group = GRP_CB, active = inEnableIndicator)
 float  inCustomCbPct     = input.float(3.5,           "",                  minval = 0.05, maxval = 50.0, step = 0.05,             inline = "cbPct", group = GRP_CB, tooltip = TT_CB_PCT, active = ( inEnableIndicator and ( inCbMode == CB_MODE_CUSTOM ) ))
 bool   inDecimateCb      = input.bool(false,          "Decimate CB (÷10)",                                                                          group = GRP_CB, tooltip = TT_DECIMATE, active = ( inEnableIndicator and ( inLayoutMode != LAYOUT_CME ) ))
 
-string inFixMode         = input.string(FIX_MODE_AUTO, "Fixing Price",     options = [FIX_MODE_AUTO, FIX_MODE_CUSTOM], inline = "fixSrc", group = GRP_CB, active = inEnableIndicator)
+string inFixMode         = input.string(FIX_MODE_AUTO, "Equilibrium (EQ)", options = [FIX_MODE_AUTO, FIX_MODE_CUSTOM], inline = "fixSrc", group = GRP_CB, active = inEnableIndicator)
 float  inCustomFixPrice  = input.float(0.0,            "",                 minval = 0.0, step = 0.25,                  inline = "fixSrc", group = GRP_CB, tooltip = TT_FIX_SRC, active = ( inEnableIndicator and ( inFixMode == FIX_MODE_CUSTOM ) ))
-bool   inHoldEarlyClose  = input.bool(true,            "Hold Prior Fix on Early-Close Holidays",                                           group = GRP_CB, tooltip = TT_HOLIDAY, active = ( inEnableIndicator and ( inFixMode == FIX_MODE_AUTO ) ))
+bool   inHoldEarlyClose  = input.bool(true,            "Hold Prior EQ on Early-Close Holidays",                                            group = GRP_CB, tooltip = TT_HOLIDAY, active = ( inEnableIndicator and ( inFixMode == FIX_MODE_AUTO ) ))
 
 // 2. Levels & History
 int           inDaysToShow       = input.int(3,                    "Sessions to Display", minval = 1, maxval = MAX_HIST_SESSIONS, group = GRP_LEVELS, tooltip = TT_HIST, active = inEnableIndicator)
 
-bool          inShowFixLine      = input.bool(true,                "Fixing Price (EQ)",   inline = "fixSty", group = GRP_LEVELS, active = inEnableIndicator)
+bool          inShowFixLine      = input.bool(true,                "Equilibrium (EQ)",    inline = "fixSty", group = GRP_LEVELS, active = inEnableIndicator)
 color         inFixColor         = input.color(#F23645FF,          "",                    inline = "fixSty", group = GRP_LEVELS, active = ( inEnableIndicator and inShowFixLine ))
 LineStyleType inFixStyle         = input.enum(LineStyleType.Solid, "",                    inline = "fixSty", group = GRP_LEVELS, tooltip = TT_FIX_LINE, active = ( inEnableIndicator and inShowFixLine ))
 
@@ -200,9 +200,7 @@ type SessionCycle
     int                 BarCount         = 0
     int                 SettleRefTime    = 0
     float               FixPrice         = na
-    string              FixSourceTag     = ""
     float               CapturedFixPrice = na
-    string              CapturedFixTag   = ""
     float               PrevFixPrice     = na
     bool                StartedAtPostFix = false
     bool                SettledAtNewDay  = false
@@ -464,7 +462,7 @@ getActiveCmeWindowLabel(AssetProfile profile, bool inPostFix) =>
         if ( not( timeframe.isintraday ) )
             winLabel := "Daily Settlement"
         else if ( inPostFix )
-            winLabel := "Post-Fix (±7%, -20% Floor)"
+            winLabel := "Afternoon (±7%, -20% Floor)"
         else if ( not( na(time(timeframe.period, SESS_CME_CLOSE_WIN, TZ_ET)) ) )
             winLabel := "Close Window (-20% Only)"
         else if ( not( na(time(timeframe.period, SESS_CME_RTH, TZ_ET)) ) )
@@ -511,7 +509,7 @@ buildSessionLevels(SessionCycle cycle, AssetProfile profile, string layoutMode, 
         if ( inShowFixLine )
             specs.push(LevelSpec.new(
                 Price     = math.round_to_mintick(fix),
-                Tag       = "FIX (" + cycle.FixSourceTag + ")",
+                Tag       = "EQ",
                 Role      = LevelRole.Fix,
                 LineColor = inFixColor,
                 LineStyle = fixSty,
@@ -732,7 +730,7 @@ renderInfoTable(table tbl, AssetProfile profile, SessionCycle activeCycle, float
     color txtMuted = #9598A1FF
     color txtVal   = #D1D4DCFF
 
-    string fixStr   = na(activeCycle) or na(activeCycle.FixPrice) ? "—" : ( str.tostring(activeCycle.FixPrice, format.mintick) + " (" + activeCycle.FixSourceTag + ")" )
+    string eqStr    = na(activeCycle) or na(activeCycle.FixPrice) ? "—" : str.tostring(activeCycle.FixPrice, format.mintick)
     float  ptsWidth = na(activeCycle) or na(activeCycle.FixPrice) ? na  : math.round_to_mintick(activeCycle.FixPrice * ( outerCbPct / 100.0 ))
     string cbStr    = formatPctTag(outerCbPct) + ( na(ptsWidth) ? "" : ( " (±" + str.tostring(ptsWidth, format.mintick) + ")" ) )
     string winStr   = getActiveCmeWindowLabel(profile, inPostFixNow)
@@ -757,8 +755,8 @@ renderInfoTable(table tbl, AssetProfile profile, SessionCycle activeCycle, float
     tbl.cell(0, 0, "Circuit Breaker Ranges", text_color = #FFFFFFFF, bgcolor = bgHeader, text_size = size.small, text_halign = text.align_left)
     tbl.cell(1, 0, profile.CategoryName,     text_color = #2962FFFF, bgcolor = bgHeader, text_size = size.small, text_halign = text.align_right)
 
-    tbl.cell(0, 1, "Fixing Price",           text_color = txtMuted,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
-    tbl.cell(1, 1, fixStr,                   text_color = txtVal,    bgcolor = bgRow,    text_size = size.small, text_halign = text.align_right)
+    tbl.cell(0, 1, "Equilibrium (EQ)",       text_color = txtMuted,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
+    tbl.cell(1, 1, eqStr,                    text_color = txtVal,    bgcolor = bgRow,    text_size = size.small, text_halign = text.align_right)
 
     tbl.cell(0, 2, "Active Range",           text_color = txtMuted,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
     tbl.cell(1, 2, cbStr,                    text_color = txtVal,    bgcolor = bgRow,    text_size = size.small, text_halign = text.align_right)
@@ -869,17 +867,14 @@ if ( inEnableIndicator )
         if ( not( na(curCycle) ) )
             curCycle.EndTime := time
 
-        float  estFix = na
-        string estTag = "Fix Close"
+        float estFix = na
 
-        // Reconstruct intraday fixing price ONLY when inside the current trading day
+        // Reconstruct intraday EQ price ONLY when inside the current trading day
         if ( inCurrTradingDay and isAutoFixModeEnabled )
             if ( UseLtf1m and not( na(currDayLtf1mFix) ) )
                 estFix := currDayLtf1mFix
-                estTag := "Fix 1m"
             else if ( IsOneMinChart and not( na(hlc3[1]) ) and not( na(close[1]) ) )
                 estFix := Profile.Is30SecFix ? math.round_to_mintick(( hlc3[1] + close[1] ) * 0.5) : math.round_to_mintick(hlc3[1])
-                estTag := "Fix 1m"
             else if ( IsSubMinChart )
                 int   winSec  = Profile.Is30SecFix ? 30 : 60
                 int   winBars = math.min(bar_index, math.max(1, int(math.round(float(winSec) / float(ChartSec)))))
@@ -896,7 +891,6 @@ if ( inEnableIndicator )
                         sumPV += ( p * v )
                         sumV  += v
                 estFix := ( sumV > 0.0 ) ? math.round_to_mintick(sumPV / sumV) : math.round_to_mintick(sumP / float(winBars))
-                estTag := "Fix VWAP"
             else
                 estFix := not( na(close[1]) ) ? math.round_to_mintick(close[1]) : math.round_to_mintick(close)
 
@@ -906,9 +900,7 @@ if ( inEnableIndicator )
             BarCount         = 0,
             SettleRefTime    = time,
             FixPrice         = estFix,
-            FixSourceTag     = estTag,
             CapturedFixPrice = estFix,
-            CapturedFixTag   = estTag,
             PrevFixPrice     = na,
             StartedAtPostFix = true,
             SettledAtNewDay  = false,
@@ -924,12 +916,12 @@ if ( inEnableIndicator )
 
     // B. New 1D Trading Day (18:00 ET on CME / RTH Open on Equities) or Initial Chart Bar
     else if ( na(curCycle) or isNewDay )
-        // Case B1: Cycle already opened at Post-Fix (16:00 ET) -> mark settled at 18:00 ET for 1D resolution
+        // Case B1: Cycle already opened at afternoon rollover (16:00 ET) -> mark settled at 18:00 ET for 1D resolution
         if ( not( na(curCycle) ) and curCycle.StartedAtPostFix and not( curCycle.SettledAtNewDay ) )
             curCycle.SettleRefTime   := time
             curCycle.SettledAtNewDay := true
 
-        // Case B2: No Post-Fix session preceded this 1D change (initial bar, 2h/4h/6h/1D chart, RTH-only chart, or Early-Close Holiday)
+        // Case B2: No afternoon session preceded this 1D change (initial bar, 2h/4h/6h/1D chart, RTH-only chart, or Early-Close Holiday)
         else
             bool enoughBars = false
             if ( not( na(curCycle) ) )
@@ -948,9 +940,7 @@ if ( inEnableIndicator )
                 BarCount         = 0,
                 SettleRefTime    = time,
                 FixPrice         = math.round_to_mintick(close),
-                FixSourceTag     = "Bar Close",
                 CapturedFixPrice = na,
-                CapturedFixTag   = "",
                 PrevFixPrice     = na,
                 StartedAtPostFix = false,
                 SettledAtNewDay  = true,
@@ -970,7 +960,7 @@ if ( inEnableIndicator )
     curCycle.SessionHigh := na(curCycle.SessionHigh) ? high : math.max(curCycle.SessionHigh, high)
     curCycle.SessionLow  := na(curCycle.SessionLow)  ? low  : math.min(curCycle.SessionLow,  low)
 
-    // D. Resolve Settlement Prices & Synchronize Drawings on the Last Bar (varip-guarded so 1D request never fires per tick)
+    // D. Resolve Equilibrium Prices & Synchronize Drawings on the Last Bar (varip-guarded so 1D request never fires per tick)
     if ( barstate.islast )
         if ( isAutoFixModeEnabled and ( not( HasFetchedDaily ) or ( LastDailyFetchRefTime != curCycle.SettleRefTime ) ) )
             [t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, c15, c16, c17, c18, c19, c20, c21, c22, c23, c24] = request.security(
@@ -987,9 +977,8 @@ if ( inEnableIndicator )
             HasFetchedDaily       := true
             LastDailyFetchRefTime := curCycle.SettleRefTime
 
-        int    totalCycles  = Cycles.size()
-        int    firstDrawIdx = math.max(0, totalCycles - inDaysToShow)
-        string officialTag  = Profile.UsesOfficialSettle ? "SET" : ( Profile.UsesOfficialRthCls ? "RTH Close" : "1D Close" )
+        int totalCycles  = Cycles.size()
+        int firstDrawIdx = math.max(0, totalCycles - inDaysToShow)
 
         for idx = 0 to ( totalCycles - 1 )
             SessionCycle c        = Cycles.get(idx)
@@ -997,32 +986,25 @@ if ( inEnableIndicator )
             c.PrevFixPrice       := priorFix
 
             if ( not( isAutoFixModeEnabled ) )
-                c.FixPrice     := ( inCustomFixPrice > 0.0 ) ? math.round_to_mintick(inCustomFixPrice) : c.FixPrice
-                c.FixSourceTag := "Custom"
+                c.FixPrice := ( inCustomFixPrice > 0.0 ) ? math.round_to_mintick(inCustomFixPrice) : c.FixPrice
             else if ( c.IsHolidayHold and not( na(priorFix) ) )
-                c.FixPrice     := priorFix
-                c.FixSourceTag := "Holiday Hold"
+                c.FixPrice := priorFix
             else if ( c.SettledAtNewDay )
                 [matchedFix, _] = resolveDailyFixForTimestamp(CachedCloseTimes, CachedCloses, c.SettleRefTime)
                 if ( not( na(matchedFix) ) )
-                    c.FixPrice     := matchedFix
-                    c.FixSourceTag := officialTag
+                    c.FixPrice := matchedFix
                 else if ( not( na(c.CapturedFixPrice) ) )
-                    c.FixPrice     := c.CapturedFixPrice
-                    c.FixSourceTag := c.CapturedFixTag
+                    c.FixPrice := c.CapturedFixPrice
             else
-                // Active cycle still inside today's Post-Fix window (before 18:00 ET)
+                // Active cycle still inside today's afternoon window (before 18:00 ET)
                 if ( Profile.UsesOfficialRthCls )
                     [rthFix, rthCloseTs] = resolveDailyFixForTimestamp(CachedCloseTimes, CachedCloses, c.SettleRefTime)
                     if ( not( na(rthFix) ) and not( na(rthCloseTs) ) and ( ( c.SettleRefTime - rthCloseTs ) < 14400000 ) )
-                        c.FixPrice     := rthFix
-                        c.FixSourceTag := "RTH Close"
+                        c.FixPrice := rthFix
                     else if ( not( na(c.CapturedFixPrice) ) )
-                        c.FixPrice     := c.CapturedFixPrice
-                        c.FixSourceTag := c.CapturedFixTag
+                        c.FixPrice := c.CapturedFixPrice
                 else if ( not( na(c.CapturedFixPrice) ) )
-                    c.FixPrice     := c.CapturedFixPrice
-                    c.FixSourceTag := c.CapturedFixTag
+                    c.FixPrice := c.CapturedFixPrice
 
             if ( idx < firstDrawIdx )
                 c.clearDrawings()
