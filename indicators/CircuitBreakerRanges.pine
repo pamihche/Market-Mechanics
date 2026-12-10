@@ -73,25 +73,25 @@ enum LevelRole
 // INPUT GROUPS & TOOLTIPS
 //====================================================================
 
-const string GRP_CB         = "Circuit Breaker & Equilibrium"
+const string GRP_CB         = "Circuit Breaker & Settlement"
 const string GRP_LEVELS     = "Levels & History"
 const string GRP_DISPLAY    = "Labels & Info Table"
 
 const string TT_ENABLE      = "Master switch for all Circuit Breaker Ranges calculations and chart drawings."
-const string TT_LAYOUT      = "Twin Tower (C2 / IMP): Projects 0–100% dealing ranges above and below Equilibrium (EQ) with IMP 10/24/36 subdivisions.\nSingle Range (7-6-7): Projects one -CB to +CB range with EQ at 50% and 7-6-7-10-7-6-7 steps.\nCME Official Limits: Plots exchange hard limit tiers (e.g. ±7%, -13%, -20%)."
+const string TT_LAYOUT      = "Twin Tower (C2 / IMP): Projects 0–100% dealing ranges above and below Settlement (EQ) with IMP 10/24/36 subdivisions.\nSingle Range (7-6-7): Projects one -CB to +CB range with EQ at 50% and 7-6-7-10-7-6-7 steps.\nCME Official Limits: Plots exchange hard limit tiers (e.g. ±7%, -13%, -20%)."
 const string TT_CB_PCT      = "Auto Full Max Limit: Uses each asset's full exchange limit (7% US/EU Indices, 8% JP Indices, 10% Metals/Energy/Crypto, 4% FX).\nAuto Half Max Limit: Uses half of the asset's max limit (3.5% US/EU Indices, 4% JP Indices, 5% Metals/Energy/Crypto, 2% FX).\nCustom: Manually specify outer circuit breaker percentage."
 const string TT_DECIMATE    = "Divides the outer circuit breaker percentage by 10 for intraday dealing ranges (e.g. 7.0% -> 0.70%, 3.5% -> 0.35%, 10.0% -> 1.00%, 4.0% -> 0.40%)."
-const string TT_FIX_SRC     = "Auto calculates the new session's Equilibrium (EQ) at the afternoon rollover (e.g. 16:00 ET on US Indices) and locks onto the official 1D settlement price at the 18:00 ET session open."
-const string TT_HOLIDAY     = "Carries forward the prior full trading day's Equilibrium (EQ) when US markets halt early on holidays."
+const string TT_FIX_SRC     = "Auto calculates the new session's Settlement (EQ) at the afternoon rollover (e.g. 16:00 ET on US Indices) and locks onto the official 1D settlement price at the 18:00 ET session open."
+const string TT_HOLIDAY     = "Carries forward the prior full trading day's Settlement (EQ) when US markets halt early on holidays."
 const string TT_HIST        = "Number of daily sessions rendered on the chart (1 to 20)."
-const string TT_FIX_LINE    = "Visibility, color, and line style for the central Equilibrium (EQ) price."
+const string TT_FIX_LINE    = "Visibility, color, and line style for the central Settlement (EQ) price."
 const string TT_OUTER_CB    = "Visibility, color, and line style for the outer ±CB circuit breaker boundaries."
 const string TT_CE_LINE     = "Visibility, color, and line style for 50% Consequent Encroachment midpoints."
 const string TT_IMP_LINE    = "Visibility, color, and line style for IMP 10 / 24 / 36 (14%, 26%, 40%, 60%, 74%, 86%) or 7-6-7 internal subdivisions."
 const string TT_ZONE_FILL   = "Highlights the central IMP 10 (40%–60% FLOUT) / 10% liquidity void band inside each range."
 const string TT_HIST_INNER  = "When enabled, renders internal CE and IMP subdivisions on historical sessions in addition to the active session."
 const string TT_LABELS      = "Displays right-edge level tags and prices on the active session, offset N bars to the right of the current candle."
-const string TT_TABLE       = "Displays a compact summary table with auto-detected asset class, Equilibrium (EQ) price, CB width, session window, and breach status."
+const string TT_TABLE       = "Displays a compact summary table with auto-detected asset class, Settlement price, CB width, session window, and breach status."
 
 
 //====================================================================
@@ -102,19 +102,19 @@ const string TT_TABLE       = "Displays a compact summary table with auto-detect
 bool   inEnableIndicator = input.bool(true,          "Enable Circuit Breaker Ranges", tooltip = TT_ENABLE)
 string inLayoutMode      = input.string(LAYOUT_TWIN, "Range Layout", options = [LAYOUT_TWIN, LAYOUT_SINGLE, LAYOUT_CME], tooltip = TT_LAYOUT, active = inEnableIndicator)
 
-// 1. Circuit Breaker & Equilibrium
+// 1. Circuit Breaker & Settlement
 string inCbMode          = input.string(CB_MODE_HALF, "Circuit Breaker %", options = [CB_MODE_HALF, CB_MODE_FULL, CB_MODE_CUSTOM], inline = "cbPct", group = GRP_CB, active = inEnableIndicator)
 float  inCustomCbPct     = input.float(3.5,           "",                  minval = 0.05, maxval = 50.0, step = 0.05,             inline = "cbPct", group = GRP_CB, tooltip = TT_CB_PCT, active = ( inEnableIndicator and ( inCbMode == CB_MODE_CUSTOM ) ))
 bool   inDecimateCb      = input.bool(false,          "Decimate CB (÷10)",                                                                          group = GRP_CB, tooltip = TT_DECIMATE, active = ( inEnableIndicator and ( inLayoutMode != LAYOUT_CME ) ))
 
-string inFixMode         = input.string(FIX_MODE_AUTO, "Equilibrium (EQ)", options = [FIX_MODE_AUTO, FIX_MODE_CUSTOM], inline = "fixSrc", group = GRP_CB, active = inEnableIndicator)
+string inFixMode         = input.string(FIX_MODE_AUTO, "Settlement (EQ)",  options = [FIX_MODE_AUTO, FIX_MODE_CUSTOM], inline = "fixSrc", group = GRP_CB, active = inEnableIndicator)
 float  inCustomFixPrice  = input.float(0.0,            "",                 minval = 0.0, step = 0.25,                  inline = "fixSrc", group = GRP_CB, tooltip = TT_FIX_SRC, active = ( inEnableIndicator and ( inFixMode == FIX_MODE_CUSTOM ) ))
-bool   inHoldEarlyClose  = input.bool(true,            "Hold Prior EQ on Early-Close Holidays",                                            group = GRP_CB, tooltip = TT_HOLIDAY, active = ( inEnableIndicator and ( inFixMode == FIX_MODE_AUTO ) ))
+bool   inHoldEarlyClose  = input.bool(true,            "Hold Prior Settlement on Early-Close Holidays",                                    group = GRP_CB, tooltip = TT_HOLIDAY, active = ( inEnableIndicator and ( inFixMode == FIX_MODE_AUTO ) ))
 
 // 2. Levels & History
 int           inDaysToShow       = input.int(3,                    "Sessions to Display", minval = 1, maxval = MAX_HIST_SESSIONS, group = GRP_LEVELS, tooltip = TT_HIST, active = inEnableIndicator)
 
-bool          inShowFixLine      = input.bool(true,                "Equilibrium (EQ)",    inline = "fixSty", group = GRP_LEVELS, active = inEnableIndicator)
+bool          inShowFixLine      = input.bool(true,                "Settlement (EQ)",     inline = "fixSty", group = GRP_LEVELS, active = inEnableIndicator)
 color         inFixColor         = input.color(#F23645FF,          "",                    inline = "fixSty", group = GRP_LEVELS, active = ( inEnableIndicator and inShowFixLine ))
 LineStyleType inFixStyle         = input.enum(LineStyleType.Solid, "",                    inline = "fixSty", group = GRP_LEVELS, tooltip = TT_FIX_LINE, active = ( inEnableIndicator and inShowFixLine ))
 
@@ -755,7 +755,7 @@ renderInfoTable(table tbl, AssetProfile profile, SessionCycle activeCycle, float
     tbl.cell(0, 0, "Circuit Breaker Ranges", text_color = #FFFFFFFF, bgcolor = bgHeader, text_size = size.small, text_halign = text.align_left)
     tbl.cell(1, 0, profile.CategoryName,     text_color = #2962FFFF, bgcolor = bgHeader, text_size = size.small, text_halign = text.align_right)
 
-    tbl.cell(0, 1, "Equilibrium (EQ)",       text_color = txtMuted,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
+    tbl.cell(0, 1, "Settlement",             text_color = txtMuted,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
     tbl.cell(1, 1, eqStr,                    text_color = txtVal,    bgcolor = bgRow,    text_size = size.small, text_halign = text.align_right)
 
     tbl.cell(0, 2, "Active Range",           text_color = txtMuted,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
