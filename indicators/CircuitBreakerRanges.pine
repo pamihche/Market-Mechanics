@@ -138,8 +138,8 @@ bool          inShowHistInner    = input.bool(false,                "Show Inner 
 // 3. Labels & Info Table
 bool   inShowLabels      = input.bool(true,        "Show Right-Edge Labels", inline = "lblRow", group = GRP_DISPLAY, active = inEnableIndicator)
 int    inRightOffsetBars = input.int(3,            "", minval = 0, maxval = 30, inline = "lblRow", group = GRP_DISPLAY, tooltip = TT_LABELS, active = ( inEnableIndicator and inShowLabels ))
-bool   inShowTable       = input.bool(true,        "Show Info Table",        inline = "tblRow", group = GRP_DISPLAY, active = inEnableIndicator)
-string inTablePos        = input.string("Top Right", "", options = ["Top Right", "Bottom Right", "Top Left", "Bottom Left"], inline = "tblRow", group = GRP_DISPLAY, tooltip = TT_TABLE, active = ( inEnableIndicator and inShowTable ))
+bool   inShowTable       = input.bool(true,           "Show Info Table",        inline = "tblRow", group = GRP_DISPLAY, active = inEnableIndicator)
+string inTablePos        = input.string("Bottom Right", "", options = ["Bottom Right", "Top Right", "Top Left", "Bottom Left"], inline = "tblRow", group = GRP_DISPLAY, tooltip = TT_TABLE, active = ( inEnableIndicator and inShowTable ))
 
 
 //====================================================================
@@ -718,54 +718,60 @@ synchronizeSessionCycleDrawings(SessionCycle cycle, AssetProfile profile, bool i
 
 resolveTablePosition(string posStr) =>
     switch posStr
-        "Bottom Right" => position.bottom_right
-        "Top Left"     => position.top_left
-        "Bottom Left"  => position.bottom_left
-        =>                position.top_right
+        "Top Right"   => position.top_right
+        "Top Left"    => position.top_left
+        "Bottom Left" => position.bottom_left
+        =>               position.bottom_right
 
 
-renderInfoTable(table tbl, AssetProfile profile, SessionCycle activeCycle, float outerCbPct, bool inPostFixNow) =>
-    color bgHeader = #1E222DE6
-    color bgRow    = #131722D9
-    color txtMuted = #9598A1FF
-    color txtVal   = #D1D4DCFF
+renderInfoTable(table tbl, AssetProfile profile, SessionCycle activeCycle, float outerCbPct, bool inPostFixNow, bool isLightBg) =>
+    color bgHeader = isLightBg ? #E8EEF7FF : #1E222DFF
+    color bgRow    = isLightBg ? #FFFFFFFF : #131722FF
+    color txtTitle = isLightBg ? #0F172AFF : #F8FAFCFF
+    color txtBadge = isLightBg ? #1546C6FF : #60A5FAFF
+    color txtLabel = isLightBg ? #334155FF : #CBD5E1FF
+    color txtVal   = isLightBg ? #0F172AFF : #F8FAFCFF
 
     string eqStr    = na(activeCycle) or na(activeCycle.FixPrice) ? "—" : str.tostring(activeCycle.FixPrice, format.mintick)
     float  ptsWidth = na(activeCycle) or na(activeCycle.FixPrice) ? na  : math.round_to_mintick(activeCycle.FixPrice * ( outerCbPct / 100.0 ))
     string cbStr    = formatPctTag(outerCbPct) + ( na(ptsWidth) ? "" : ( " (±" + str.tostring(ptsWidth, format.mintick) + ")" ) )
     string winStr   = getActiveCmeWindowLabel(profile, inPostFixNow)
 
-    string breachStr = "Inside ±CB"
-    color  breachCol = #787B86FF
+    string breachStr  = "Inside ±CB"
+    color  breachCol  = isLightBg ? #475569FF : #94A3B8FF
+    bool   isBreached = false
     if ( not( na(activeCycle) ) and not( na(activeCycle.FixPrice) ) and not( na(ptsWidth) ) )
         float topCb         = math.round_to_mintick(activeCycle.FixPrice + ptsWidth)
         float botCb         = math.round_to_mintick(activeCycle.FixPrice - ptsWidth)
         bool  breachedUpper = ( not( na(activeCycle.SessionHigh) ) and ( activeCycle.SessionHigh > topCb ) )
         bool  breachedLower = ( not( na(activeCycle.SessionLow) )  and ( activeCycle.SessionLow  < botCb ) )
         if ( breachedUpper and breachedLower )
-            breachStr := "Both ±CB Breached"
-            breachCol := #FF9800FF
+            breachStr  := "Both ±CB Breached"
+            breachCol  := isLightBg ? #B45309FF : #FBBF24FF
+            isBreached := true
         else if ( breachedUpper )
-            breachStr := "Upper +CB Breached"
-            breachCol := #089981FF
+            breachStr  := "Upper +CB Breached"
+            breachCol  := isLightBg ? #047857FF : #34D399FF
+            isBreached := true
         else if ( breachedLower )
-            breachStr := "Lower -CB Breached"
-            breachCol := #F23645FF
+            breachStr  := "Lower -CB Breached"
+            breachCol  := isLightBg ? #B91C1CFF : #F87171FF
+            isBreached := true
 
-    tbl.cell(0, 0, "Circuit Breaker Ranges", text_color = #FFFFFFFF, bgcolor = bgHeader, text_size = size.small, text_halign = text.align_left)
-    tbl.cell(1, 0, profile.CategoryName,     text_color = #2962FFFF, bgcolor = bgHeader, text_size = size.small, text_halign = text.align_right)
+    tbl.cell(0, 0, "Circuit Breaker Ranges", text_color = txtTitle,  bgcolor = bgHeader, text_size = size.small, text_halign = text.align_left,  text_formatting = text.format_bold)
+    tbl.cell(1, 0, profile.CategoryName,     text_color = txtBadge,  bgcolor = bgHeader, text_size = size.small, text_halign = text.align_right, text_formatting = text.format_bold)
 
-    tbl.cell(0, 1, "Settlement",             text_color = txtMuted,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
-    tbl.cell(1, 1, eqStr,                    text_color = txtVal,    bgcolor = bgRow,    text_size = size.small, text_halign = text.align_right)
+    tbl.cell(0, 1, "Settlement",             text_color = txtLabel,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
+    tbl.cell(1, 1, eqStr,                    text_color = txtVal,    bgcolor = bgRow,    text_size = size.small, text_halign = text.align_right, text_formatting = text.format_bold)
 
-    tbl.cell(0, 2, "Active Range",           text_color = txtMuted,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
+    tbl.cell(0, 2, "Active Range",           text_color = txtLabel,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
     tbl.cell(1, 2, cbStr,                    text_color = txtVal,    bgcolor = bgRow,    text_size = size.small, text_halign = text.align_right)
 
-    tbl.cell(0, 3, "Session Rule",           text_color = txtMuted,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
+    tbl.cell(0, 3, "Session Rule",           text_color = txtLabel,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
     tbl.cell(1, 3, winStr,                   text_color = txtVal,    bgcolor = bgRow,    text_size = size.small, text_halign = text.align_right)
 
-    tbl.cell(0, 4, "CB Status",              text_color = txtMuted,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
-    tbl.cell(1, 4, breachStr,                text_color = breachCol, bgcolor = bgRow,    text_size = size.small, text_halign = text.align_right)
+    tbl.cell(0, 4, "CB Status",              text_color = txtLabel,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
+    tbl.cell(1, 4, breachStr,                text_color = breachCol, bgcolor = bgRow,    text_size = size.small, text_halign = text.align_right, text_formatting = isBreached ? text.format_bold : text.format_none)
     true
 
 
@@ -829,6 +835,7 @@ var int                 MaxStoredCycles  = ( MAX_HIST_SESSIONS + 2 )
 var array<SessionCycle> Cycles           = array.new<SessionCycle>()
 var table               InfoTable        = na
 var string              LastTablePos     = ""
+var bool                LastTableIsLight = false
 
 varip bool              HasFetchedDaily       = false
 varip int               LastDailyFetchRefTime = -1
@@ -1013,12 +1020,16 @@ if ( inEnableIndicator )
                 synchronizeSessionCycleDrawings(c, Profile, isCurrent, ActiveOuterCbPct, inPostFix, ChartTfMs)
 
         if ( inShowTable )
-            if ( na(InfoTable) or ( LastTablePos != inTablePos ) )
+            bool isLightBg = ( ( ( 0.299 * color.r(chart.bg_color) ) + ( 0.587 * color.g(chart.bg_color) ) + ( 0.114 * color.b(chart.bg_color) ) ) > 140.0 )
+            if ( na(InfoTable) or ( LastTablePos != inTablePos ) or ( LastTableIsLight != isLightBg ) )
                 if ( not( na(InfoTable) ) )
                     InfoTable.delete()
-                InfoTable    := table.new(resolveTablePosition(inTablePos), 2, 5, border_width = 1, border_color = #2A2E39FF)
-                LastTablePos := inTablePos
-            renderInfoTable(InfoTable, Profile, curCycle, ActiveOuterCbPct, inPostFix)
+                color tblBorder   = isLightBg ? #D6DCE6FF : #2A2E39FF
+                color tblFrame    = isLightBg ? #B2B5BEFF : #363A45FF
+                InfoTable        := table.new(resolveTablePosition(inTablePos), 2, 5, frame_color = tblFrame, frame_width = 1, border_width = 1, border_color = tblBorder)
+                LastTablePos     := inTablePos
+                LastTableIsLight := isLightBg
+            renderInfoTable(InfoTable, Profile, curCycle, ActiveOuterCbPct, inPostFix, isLightBg)
         else if ( not( na(InfoTable) ) )
             InfoTable.delete()
             InfoTable := na
