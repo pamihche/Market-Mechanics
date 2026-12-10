@@ -10,7 +10,6 @@ indicator("Circuit Breaker Ranges", shorttitle = "CB Ranges", overlay = true, ma
 //====================================================================
 
 const string TZ_ET                = "America/New_York"
-const int    MAX_BARS_BACK_SAFE   = 4900
 const int    MAX_HIST_SESSIONS    = 20
 
 // Post-Fix Intraday Session Windows (ET)
@@ -197,14 +196,15 @@ method clear(ZoneDrawing this) =>
 
 
 type SessionCycle
-    int                 StartBarIndex        = 0
-    int                 EndBarIndex          = 0
-    int                 SettleRefTime        = 0
-    float               FixPrice             = na
-    string              FixSourceTag         = ""
-    float               CapturedFixPrice     = na
-    string              CapturedFixTag       = ""
-    float               PrevFixPrice         = na
+    int                 StartTime        = 0
+    int                 EndTime          = 0
+    int                 BarCount         = 0
+    int                 SettleRefTime    = 0
+    float               FixPrice         = na
+    string              FixSourceTag     = ""
+    float               CapturedFixPrice = na
+    string              CapturedFixTag   = ""
+    float               PrevFixPrice     = na
     bool                StartedAtPostFix = false
     bool                SettledAtNewDay  = false
     bool                IsHolidayHold    = false
@@ -623,9 +623,8 @@ buildSessionLevels(SessionCycle cycle, AssetProfile profile, string layoutMode, 
     specs
 
 
-synchronizeSessionCycleDrawings(SessionCycle cycle, AssetProfile profile, bool isCurrentSession, float outerCbPct, bool inPostFixNow) =>
-    int minAllowedBar = ( last_bar_index - MAX_BARS_BACK_SAFE )
-    if ( ( cycle.EndBarIndex < minAllowedBar ) or na(cycle.FixPrice) )
+synchronizeSessionCycleDrawings(SessionCycle cycle, AssetProfile profile, bool isCurrentSession, float outerCbPct, bool inPostFixNow, int chartTfMs) =>
+    if ( na(cycle.FixPrice) )
         cycle.clearDrawings()
     else
         if ( na(cycle.LevelDrawings) )
@@ -633,8 +632,8 @@ synchronizeSessionCycleDrawings(SessionCycle cycle, AssetProfile profile, bool i
         if ( na(cycle.ZoneDrawings) )
             cycle.ZoneDrawings  := array.new<ZoneDrawing>()
 
-        int  x1            = math.max(cycle.StartBarIndex, minAllowedBar)
-        int  x2            = isCurrentSession ? ( last_bar_index + inRightOffsetBars ) : cycle.EndBarIndex
+        int  x1            = cycle.StartTime
+        int  x2            = isCurrentSession ? ( time + ( inRightOffsetBars * chartTfMs ) ) : cycle.EndTime
         bool showInnerHere = ( isCurrentSession or inShowHistInner )
         bool postFixClamp  = ( isCurrentSession and inPostFixNow )
 
@@ -654,7 +653,7 @@ synchronizeSessionCycleDrawings(SessionCycle cycle, AssetProfile profile, bool i
                 LevelDrawing d    = cycle.LevelDrawings.get(i)
 
                 if ( na(d.Line) )
-                    d.Line := line.new(x1, spec.Price, x2, spec.Price, xloc = xloc.bar_index, color = spec.LineColor, style = spec.LineStyle, width = spec.LineWidth)
+                    d.Line := line.new(x1, spec.Price, x2, spec.Price, xloc = xloc.bar_time, color = spec.LineColor, style = spec.LineStyle, width = spec.LineWidth)
                 else
                     d.Line.set_xy1(x1, spec.Price)
                     d.Line.set_xy2(x2, spec.Price)
@@ -670,7 +669,7 @@ synchronizeSessionCycleDrawings(SessionCycle cycle, AssetProfile profile, bool i
                             x         = x2,
                             y         = spec.Price,
                             text      = lblText,
-                            xloc      = xloc.bar_index,
+                            xloc      = xloc.bar_time,
                             style     = label.style_label_left,
                             color     = color(na),
                             textcolor = spec.LineColor,
@@ -722,14 +721,14 @@ synchronizeSessionCycleDrawings(SessionCycle cycle, AssetProfile profile, bool i
             ZoneDrawing zdLower = cycle.ZoneDrawings.get(1)
 
             if ( na(zdUpper.Box) )
-                zdUpper.Box := box.new(x1, z1Top, x2, z1Bot, border_color = color(na), border_width = 0, xloc = xloc.bar_index, bgcolor = inImpZoneColor)
+                zdUpper.Box := box.new(x1, z1Top, x2, z1Bot, border_color = color(na), border_width = 0, xloc = xloc.bar_time, bgcolor = inImpZoneColor)
             else
                 zdUpper.Box.set_lefttop(x1, z1Top)
                 zdUpper.Box.set_rightbottom(x2, z1Bot)
                 zdUpper.Box.set_bgcolor(inImpZoneColor)
 
             if ( na(zdLower.Box) )
-                zdLower.Box := box.new(x1, z2Top, x2, z2Bot, border_color = color(na), border_width = 0, xloc = xloc.bar_index, bgcolor = inImpZoneColor)
+                zdLower.Box := box.new(x1, z2Top, x2, z2Bot, border_color = color(na), border_width = 0, xloc = xloc.bar_time, bgcolor = inImpZoneColor)
             else
                 zdLower.Box.set_lefttop(x1, z2Top)
                 zdLower.Box.set_rightbottom(x2, z2Bot)
@@ -842,6 +841,7 @@ var string              PostFixSessEt    = Profile.PostFixSessEt
 var int                 FixStartMinEt    = ( ( int(str.tonumber(str.substring(PostFixSessEt, 0, 2))) * 60 ) + int(str.tonumber(str.substring(PostFixSessEt, 2, 4))) )
 var string              DailyRefTicker   = Profile.UsesOfficialSettle ? ticker.modify(syminfo.tickerid, settlement_as_close = settlement_as_close.on) : ( Profile.UsesOfficialRthCls ? ticker.modify(syminfo.tickerid, session = session.regular) : syminfo.tickerid )
 var int                 ChartSec         = timeframe.in_seconds()
+var int                 ChartTfMs        = ( nz(ChartSec, 86400) * 1000 )
 var int                 MaxPostFixTfSec  = Profile.HasHalfHourFix ? 1800 : 3600
 var bool                CanDetectPost    = ( timeframe.isintraday and not( na(ChartSec) ) and ( ChartSec <= MaxPostFixTfSec ) )
 var bool                IsOneMinChart    = ( CanDetectPost and ( ChartSec == 60 ) )
@@ -853,11 +853,6 @@ var int                 MaxStoredCycles  = ( MAX_HIST_SESSIONS + 2 )
 var array<SessionCycle> Cycles           = array.new<SessionCycle>()
 var table               InfoTable        = na
 var string              LastTablePos     = ""
-
-max_bars_back(high,   65)
-max_bars_back(low,    65)
-max_bars_back(close,  65)
-max_bars_back(volume, 65)
 
 bool inCurrTradingDay = isBarInCurrentTradingDay()
 bool inPostFix        = ( inEnableIndicator and CanDetectPost and not( na(time(timeframe.period, Profile.PostFixSessEt, TZ_ET)) ) )
@@ -884,7 +879,7 @@ if ( inEnableIndicator )
     // A. First bar of Post-Fix Session (e.g. 16:00 ET on NQ): end prior cycle and start new cycle
     if ( isPostFixStart )
         if ( not( na(curCycle) ) )
-            curCycle.EndBarIndex := bar_index
+            curCycle.EndTime := time
 
         float  estFix = na
         string estTag = "Fix Close"
@@ -903,7 +898,9 @@ if ( inEnableIndicator )
                 float sumPV   = 0.0
                 float sumV    = 0.0
                 float sumP    = 0.0
-                for k = 1 to winBars
+                for k = 1 to 60
+                    if ( k > winBars )
+                        break
                     float p = ( ( high[k] + low[k] + close[k] ) / 3.0 )
                     float v = nz(volume[k], 0.0)
                     sumP += p
@@ -916,8 +913,9 @@ if ( inEnableIndicator )
                 estFix := not( na(close[1]) ) ? math.round_to_mintick(close[1]) : math.round_to_mintick(close)
 
         curCycle := SessionCycle.new(
-            StartBarIndex    = bar_index,
-            EndBarIndex      = bar_index,
+            StartTime        = time,
+            EndTime          = time,
+            BarCount         = 0,
             SettleRefTime    = time,
             FixPrice         = estFix,
             FixSourceTag     = estTag,
@@ -947,8 +945,8 @@ if ( inEnableIndicator )
         else
             bool enoughBars = false
             if ( not( na(curCycle) ) )
-                enoughBars           := ( ( cycleCount > 1 ) or ( ( bar_index - curCycle.StartBarIndex ) >= 1 ) )
-                curCycle.EndBarIndex := bar_index
+                enoughBars       := ( ( cycleCount > 1 ) or ( curCycle.BarCount >= 2 ) )
+                curCycle.EndTime := time
 
             // On US Early-Close Holidays, futures halt at 13:00 / 13:15 ET instead of 17:00 ET (works on all TFs including 4h / 6h)
             bool prevClosedEarly = false
@@ -957,8 +955,9 @@ if ( inEnableIndicator )
                 prevClosedEarly  := ( ( prevCloseHrEt >= 12 ) and ( prevCloseHrEt <= 14 ) )
 
             curCycle := SessionCycle.new(
-                StartBarIndex    = bar_index,
-                EndBarIndex      = bar_index,
+                StartTime        = time,
+                EndTime          = time,
+                BarCount         = 0,
                 SettleRefTime    = time,
                 FixPrice         = math.round_to_mintick(close),
                 FixSourceTag     = "Bar Close",
@@ -978,7 +977,8 @@ if ( inEnableIndicator )
                 oldest.clearDrawings()
 
     // C. Update active cycle excursion
-    curCycle.EndBarIndex := bar_index
+    curCycle.BarCount    += 1
+    curCycle.EndTime     := time
     curCycle.SessionHigh := na(curCycle.SessionHigh) ? high : math.max(curCycle.SessionHigh, high)
     curCycle.SessionLow  := na(curCycle.SessionLow)  ? low  : math.min(curCycle.SessionLow,  low)
 
@@ -1042,7 +1042,7 @@ if ( inEnableIndicator )
                 c.clearDrawings()
             else
                 bool isCurrent = ( idx == ( totalCycles - 1 ) )
-                synchronizeSessionCycleDrawings(c, Profile, isCurrent, ActiveOuterCbPct, inPostFix)
+                synchronizeSessionCycleDrawings(c, Profile, isCurrent, ActiveOuterCbPct, inPostFix, ChartTfMs)
 
         if ( inShowTable )
             if ( na(InfoTable) or ( LastTablePos != inTablePos ) )
