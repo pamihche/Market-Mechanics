@@ -42,6 +42,11 @@ enum LineStyleType
     Dotted = "Dotted"
 
 
+enum TableTheme
+    Light = "Light"
+    Dark  = "Dark"
+
+
 method toLineStyle(LineStyleType this) =>
     switch this
         LineStyleType.Solid  => line.style_solid
@@ -138,8 +143,9 @@ bool          inShowHistInner    = input.bool(false,                "Show Inner 
 // 3. Labels & Info Table
 bool   inShowLabels      = input.bool(true,        "Show Right-Edge Labels", inline = "lblRow", group = GRP_DISPLAY, active = inEnableIndicator)
 int    inRightOffsetBars = input.int(3,            "", minval = 0, maxval = 30, inline = "lblRow", group = GRP_DISPLAY, tooltip = TT_LABELS, active = ( inEnableIndicator and inShowLabels ))
-bool   inShowTable       = input.bool(true,           "Show Info Table",        inline = "tblRow", group = GRP_DISPLAY, active = inEnableIndicator)
-string inTablePos        = input.string("Bottom Right", "", options = ["Bottom Right", "Top Right", "Top Left", "Bottom Left"], inline = "tblRow", group = GRP_DISPLAY, tooltip = TT_TABLE, active = ( inEnableIndicator and inShowTable ))
+bool       inShowTable       = input.bool(true,             "Show Info Table",        inline = "tblRow", group = GRP_DISPLAY, active = inEnableIndicator)
+string     inTablePos        = input.string("Bottom Right", "",                       options = ["Bottom Right", "Top Right", "Top Left", "Bottom Left"], inline = "tblRow", group = GRP_DISPLAY, active = ( inEnableIndicator and inShowTable ))
+TableTheme inTableTheme      = input.enum(TableTheme.Light, "",                       inline = "tblRow", group = GRP_DISPLAY, tooltip = TT_TABLE, active = ( inEnableIndicator and inShowTable ))
 
 
 //====================================================================
@@ -725,12 +731,12 @@ resolveTablePosition(string posStr) =>
 
 
 renderInfoTable(table tbl, AssetProfile profile, SessionCycle activeCycle, float outerCbPct, bool inPostFixNow, bool isLightBg) =>
-    color bgHeader = isLightBg ? #E8EEF7FF : #1E222DFF
-    color bgRow    = isLightBg ? #FFFFFFFF : #131722FF
-    color txtTitle = isLightBg ? #0F172AFF : #F8FAFCFF
-    color txtBadge = isLightBg ? #1546C6FF : #60A5FAFF
-    color txtLabel = isLightBg ? #334155FF : #CBD5E1FF
-    color txtVal   = isLightBg ? #0F172AFF : #F8FAFCFF
+    color bgHeader = isLightBg ? #F1F5F9FF : #111318FF
+    color bgRow    = isLightBg ? #FFFFFFFF : #000000FF
+    color txtTitle = isLightBg ? #0F172AFF : #FFFFFFFF
+    color txtBadge = isLightBg ? #1D4ED8FF : #60A5FAFF
+    color txtLabel = isLightBg ? #334155FF : #D1D5DBFF
+    color txtVal   = isLightBg ? #0F172AFF : #FFFFFFFF
 
     string eqStr    = na(activeCycle) or na(activeCycle.FixPrice) ? "—" : str.tostring(activeCycle.FixPrice, format.mintick)
     float  ptsWidth = na(activeCycle) or na(activeCycle.FixPrice) ? na  : math.round_to_mintick(activeCycle.FixPrice * ( outerCbPct / 100.0 ))
@@ -833,9 +839,9 @@ var bool                NeedHolidayCheck     = ( inEnableIndicator and isAutoFix
 var float               ActiveOuterCbPct = resolveBaseCbPct(Profile, inCbMode, inCustomCbPct, inDecimateCb, inLayoutMode)
 var int                 MaxStoredCycles  = ( MAX_HIST_SESSIONS + 2 )
 var array<SessionCycle> Cycles           = array.new<SessionCycle>()
+var bool                IsLightTable     = ( inTableTheme == TableTheme.Light )
 var table               InfoTable        = na
 var string              LastTablePos     = ""
-var bool                LastTableIsLight = false
 
 varip bool              HasFetchedDaily       = false
 varip int               LastDailyFetchRefTime = -1
@@ -1020,16 +1026,14 @@ if ( inEnableIndicator )
                 synchronizeSessionCycleDrawings(c, Profile, isCurrent, ActiveOuterCbPct, inPostFix, ChartTfMs)
 
         if ( inShowTable )
-            bool isLightBg = ( ( ( 0.299 * color.r(chart.bg_color) ) + ( 0.587 * color.g(chart.bg_color) ) + ( 0.114 * color.b(chart.bg_color) ) ) > 140.0 )
-            if ( na(InfoTable) or ( LastTablePos != inTablePos ) or ( LastTableIsLight != isLightBg ) )
+            if ( na(InfoTable) or ( LastTablePos != inTablePos ) )
                 if ( not( na(InfoTable) ) )
                     InfoTable.delete()
-                color tblBorder   = isLightBg ? #D6DCE6FF : #2A2E39FF
-                color tblFrame    = isLightBg ? #B2B5BEFF : #363A45FF
-                InfoTable        := table.new(resolveTablePosition(inTablePos), 2, 5, frame_color = tblFrame, frame_width = 1, border_width = 1, border_color = tblBorder)
-                LastTablePos     := inTablePos
-                LastTableIsLight := isLightBg
-            renderInfoTable(InfoTable, Profile, curCycle, ActiveOuterCbPct, inPostFix, isLightBg)
+                color tblBorder = IsLightTable ? #E2E8F0FF : #1E222DFF
+                color tblFrame  = IsLightTable ? #CBD5E1FF : #2E323DFF
+                InfoTable      := table.new(resolveTablePosition(inTablePos), 2, 5, frame_color = tblFrame, frame_width = 1, border_width = 1, border_color = tblBorder)
+                LastTablePos   := inTablePos
+            renderInfoTable(InfoTable, Profile, curCycle, ActiveOuterCbPct, inPostFix, IsLightTable)
         else if ( not( na(InfoTable) ) )
             InfoTable.delete()
             InfoTable := na
