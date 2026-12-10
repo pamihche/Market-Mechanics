@@ -28,8 +28,8 @@ const string LAYOUT_TWIN          = "Twin Tower (C2 / IMP)"
 const string LAYOUT_SINGLE        = "Single Range (7-6-7)"
 const string LAYOUT_CME           = "CME Official Limits"
 
-const string CB_MODE_HARD         = "Auto (CME Hard)"
-const string CB_MODE_DCB          = "Auto (3.5% Index DCB)"
+const string CB_MODE_FULL         = "Auto Full Max Limit"
+const string CB_MODE_HALF         = "Auto Half Max Limit"
 const string CB_MODE_CUSTOM       = "Custom"
 
 const string FIX_MODE_AUTO        = "Auto (Exchange Fix)"
@@ -79,7 +79,7 @@ const string GRP_DISPLAY    = "Labels & Info Table"
 
 const string TT_ENABLE      = "Master switch for all Circuit Breaker Ranges calculations and chart drawings."
 const string TT_LAYOUT      = "Twin Tower (C2 / IMP): Projects 0–100% dealing ranges above and below the Fixing Price with IMP 10/24/36 subdivisions.\nSingle Range (7-6-7): Projects one -CB to +CB range with Fix at 50% and 7-6-7-10-7-6-7 steps.\nCME Official Limits: Plots exchange hard limit tiers (e.g. ±7%, -13%, -20%)."
-const string TT_CB_PCT      = "Auto (CME Hard): 7% US/EU Indices, 8% JP Indices, 10% Metals/Energy/Crypto, 4% FX.\nAuto (3.5% Index DCB): Uses CME's 3.5% Dynamic Circuit Breaker on US Equity Indices.\nCustom: Manually specify outer circuit breaker percentage."
+const string TT_CB_PCT      = "Auto Full Max Limit: Uses each asset's full exchange limit (7% US/EU Indices, 8% JP Indices, 10% Metals/Energy/Crypto, 4% FX).\nAuto Half Max Limit: Uses half of the asset's max limit (3.5% US/EU Indices, 4% JP Indices, 5% Metals/Energy/Crypto, 2% FX).\nCustom: Manually specify outer circuit breaker percentage."
 const string TT_DECIMATE    = "Divides the outer circuit breaker percentage by 10 for intraday dealing ranges (e.g. 7.0% -> 0.70%, 3.5% -> 0.35%, 10.0% -> 1.00%, 4.0% -> 0.40%)."
 const string TT_FIX_SRC     = "Auto reconstructs the new Fixing Price at the start of the post-fix session (e.g. 16:00 ET on US Indices) from the closing 1-minute fixing bar, then locks onto official 1D Settlement (SET) at the 18:00 ET new session open."
 const string TT_HOLIDAY     = "Carries forward the prior full trading day's Fixing Price when US markets halt early on holidays without trading through the fixing window."
@@ -103,7 +103,7 @@ bool   inEnableIndicator = input.bool(true,          "Enable Circuit Breaker Ran
 string inLayoutMode      = input.string(LAYOUT_TWIN, "Range Layout", options = [LAYOUT_TWIN, LAYOUT_SINGLE, LAYOUT_CME], tooltip = TT_LAYOUT, active = inEnableIndicator)
 
 // 1. Circuit Breaker & Fixing Price
-string inCbMode          = input.string(CB_MODE_HARD, "Circuit Breaker %", options = [CB_MODE_HARD, CB_MODE_DCB, CB_MODE_CUSTOM], inline = "cbPct", group = GRP_CB, active = inEnableIndicator)
+string inCbMode          = input.string(CB_MODE_FULL, "Circuit Breaker %", options = [CB_MODE_FULL, CB_MODE_HALF, CB_MODE_CUSTOM], inline = "cbPct", group = GRP_CB, active = inEnableIndicator)
 float  inCustomCbPct     = input.float(3.5,           "",                  minval = 0.05, maxval = 50.0, step = 0.05,             inline = "cbPct", group = GRP_CB, tooltip = TT_CB_PCT, active = ( inEnableIndicator and ( inCbMode == CB_MODE_CUSTOM ) ))
 bool   inDecimateCb      = input.bool(false,          "Decimate CB (÷10)",                                                                          group = GRP_CB, tooltip = TT_DECIMATE, active = ( inEnableIndicator and ( inLayoutMode != LAYOUT_CME ) ))
 
@@ -149,8 +149,7 @@ string inTablePos        = input.string("Top Right", "", options = ["Top Right",
 type AssetProfile
     AssetClass Category                 = AssetClass.UsEquityIndex
     string     CategoryName             = "US Equity Index"
-    float      HardCbPct                = 7.0
-    float      DynamicCbPct             = 3.5
+    float      MaxCbPct                 = 7.0
     bool       UsesOfficialSettle       = false
     bool       UsesOfficialRthCls       = false
     bool       HasEarlyCloseHolidayRule = true
@@ -256,8 +255,7 @@ detectAssetProfile() =>
 
     AssetClass cat         = AssetClass.UsEquityIndex
     string     catName     = "US Equity Index"
-    float      hardPct     = 7.0
-    float      dcbPct      = 3.5
+    float      maxPct      = 7.0
     bool       isFutures   = ( ( symType == "futures" ) or ( symType == "future" ) )
     bool       usesSettle  = isFutures
     bool       usesRthCls  = ( ( symType == "stock" ) or ( symType == "fund" ) or ( symType == "dr" ) or ( symType == "index" ) )
@@ -278,8 +276,7 @@ detectAssetProfile() =>
         if ( usIdxRoots.includes(rootUpper) )
             cat         := AssetClass.UsEquityIndex
             catName     := "US Equity Index"
-            hardPct     := 7.0
-            dcbPct      := 3.5
+            maxPct      := 7.0
             holRule     := true
             is30Sec     := true
             halfHourFix := false
@@ -287,8 +284,7 @@ detectAssetProfile() =>
         else if ( jpIdxRoots.includes(rootUpper) )
             cat         := AssetClass.JpEquityIndex
             catName     := "JP Equity Index"
-            hardPct     := 8.0
-            dcbPct      := 4.0
+            maxPct      := 8.0
             holRule     := false
             is30Sec     := true
             halfHourFix := false
@@ -296,8 +292,7 @@ detectAssetProfile() =>
         else if ( euIdxRoots.includes(rootUpper) )
             cat         := AssetClass.EuEquityIndex
             catName     := "Global Equity Index"
-            hardPct     := 7.0
-            dcbPct      := 3.5
+            maxPct      := 7.0
             holRule     := false
             is30Sec     := true
             halfHourFix := false
@@ -305,8 +300,7 @@ detectAssetProfile() =>
         else if ( metalRoots.includes(rootUpper) )
             cat         := AssetClass.Metals
             catName     := "Metals"
-            hardPct     := 10.0
-            dcbPct      := 10.0
+            maxPct      := 10.0
             holRule     := false
             is30Sec     := false
             halfHourFix := true
@@ -314,8 +308,7 @@ detectAssetProfile() =>
         else if ( energyRoots.includes(rootUpper) )
             cat         := AssetClass.Energy
             catName     := "Energy"
-            hardPct     := 10.0
-            dcbPct      := 10.0
+            maxPct      := 10.0
             holRule     := false
             is30Sec     := false
             halfHourFix := true
@@ -323,8 +316,7 @@ detectAssetProfile() =>
         else if ( fxRoots.includes(rootUpper) )
             cat         := AssetClass.Forex
             catName     := "FX Futures"
-            hardPct     := 4.0
-            dcbPct      := 4.0
+            maxPct      := 4.0
             holRule     := false
             is30Sec     := true
             halfHourFix := false
@@ -332,8 +324,7 @@ detectAssetProfile() =>
         else if ( cryptoRoots.includes(rootUpper) )
             cat         := AssetClass.Crypto
             catName     := "Crypto Futures"
-            hardPct     := 10.0
-            dcbPct      := 10.0
+            maxPct      := 10.0
             holRule     := false
             is30Sec     := true
             halfHourFix := false
@@ -341,8 +332,7 @@ detectAssetProfile() =>
         else
             cat         := AssetClass.UsEquityIndex
             catName     := "Futures"
-            hardPct     := 7.0
-            dcbPct      := 3.5
+            maxPct      := 7.0
             holRule     := true
             is30Sec     := true
             halfHourFix := false
@@ -350,8 +340,7 @@ detectAssetProfile() =>
     else if ( symType == "forex" )
         cat         := AssetClass.Forex
         catName     := "Spot FX"
-        hardPct     := 4.0
-        dcbPct      := 4.0
+        maxPct      := 4.0
         holRule     := false
         is30Sec     := true
         halfHourFix := false
@@ -359,8 +348,7 @@ detectAssetProfile() =>
     else if ( symType == "crypto" )
         cat         := AssetClass.Crypto
         catName     := "Crypto"
-        hardPct     := 10.0
-        dcbPct      := 10.0
+        maxPct      := 10.0
         holRule     := false
         is30Sec     := true
         halfHourFix := false
@@ -369,8 +357,7 @@ detectAssetProfile() =>
         if ( containsAnyToken(tickerUpper, array.from("JP225", "JPN225", "NI225", "NKY", "TOPIX")) )
             cat         := AssetClass.JpEquityIndex
             catName     := "JP Index"
-            hardPct     := 8.0
-            dcbPct      := 4.0
+            maxPct      := 8.0
             holRule     := false
             is30Sec     := true
             halfHourFix := false
@@ -378,8 +365,7 @@ detectAssetProfile() =>
         else if ( str.contains(tickerUpper, "DXY") )
             cat         := AssetClass.Forex
             catName     := "FX Index"
-            hardPct     := 4.0
-            dcbPct      := 4.0
+            maxPct      := 4.0
             holRule     := false
             is30Sec     := true
             halfHourFix := false
@@ -387,8 +373,7 @@ detectAssetProfile() =>
         else
             cat         := AssetClass.UsEquityIndex
             catName     := "Equity Index"
-            hardPct     := 7.0
-            dcbPct      := 3.5
+            maxPct      := 7.0
             holRule     := false
             is30Sec     := true
             halfHourFix := false
@@ -397,8 +382,7 @@ detectAssetProfile() =>
         if ( containsAnyToken(tickerUpper, array.from("XAU", "XAG", "XPT", "XPD", "GOLD", "SILVER", "COPPER")) )
             cat         := AssetClass.Metals
             catName     := "Metals CFD"
-            hardPct     := 10.0
-            dcbPct      := 10.0
+            maxPct      := 10.0
             holRule     := false
             is30Sec     := false
             halfHourFix := true
@@ -406,8 +390,7 @@ detectAssetProfile() =>
         else if ( containsAnyToken(tickerUpper, array.from("WTI", "OIL", "BRENT", "XTI", "XBR", "NGAS", "NATGAS")) )
             cat         := AssetClass.Energy
             catName     := "Energy CFD"
-            hardPct     := 10.0
-            dcbPct      := 10.0
+            maxPct      := 10.0
             holRule     := false
             is30Sec     := false
             halfHourFix := true
@@ -415,8 +398,7 @@ detectAssetProfile() =>
         else if ( containsAnyToken(tickerUpper, array.from("JP225", "JPN225", "NI225")) )
             cat         := AssetClass.JpEquityIndex
             catName     := "JP Index CFD"
-            hardPct     := 8.0
-            dcbPct      := 4.0
+            maxPct      := 8.0
             holRule     := false
             is30Sec     := true
             halfHourFix := false
@@ -424,8 +406,7 @@ detectAssetProfile() =>
         else if ( isSixCharFxTicker(tickerUpper) )
             cat         := AssetClass.Forex
             catName     := "FX CFD"
-            hardPct     := 4.0
-            dcbPct      := 4.0
+            maxPct      := 4.0
             holRule     := false
             is30Sec     := true
             halfHourFix := false
@@ -433,8 +414,7 @@ detectAssetProfile() =>
         else
             cat         := AssetClass.UsEquityIndex
             catName     := "Index CFD"
-            hardPct     := 7.0
-            dcbPct      := 3.5
+            maxPct      := 7.0
             holRule     := true
             is30Sec     := true
             halfHourFix := false
@@ -442,8 +422,7 @@ detectAssetProfile() =>
     else if ( ( symType == "stock" ) or ( symType == "fund" ) or ( symType == "dr" ) )
         cat         := AssetClass.Equity
         catName     := "US Equity / ETF"
-        hardPct     := 7.0
-        dcbPct      := 3.5
+        maxPct      := 7.0
         holRule     := false
         is30Sec     := true
         halfHourFix := false
@@ -451,8 +430,7 @@ detectAssetProfile() =>
     else
         cat         := AssetClass.Other
         catName     := "Instrument"
-        hardPct     := 7.0
-        dcbPct      := 3.5
+        maxPct      := 7.0
         holRule     := false
         is30Sec     := true
         halfHourFix := false
@@ -461,8 +439,7 @@ detectAssetProfile() =>
     AssetProfile.new(
         Category                 = cat,
         CategoryName             = catName,
-        HardCbPct                = hardPct,
-        DynamicCbPct             = dcbPct,
+        MaxCbPct                 = maxPct,
         UsesOfficialSettle       = usesSettle,
         UsesOfficialRthCls       = usesRthCls,
         HasEarlyCloseHolidayRule = holRule,
@@ -474,8 +451,8 @@ detectAssetProfile() =>
 
 resolveBaseCbPct(AssetProfile profile, string cbMode, float customPct, bool decimate, string layoutMode) =>
     float rawPct = switch cbMode
-        CB_MODE_HARD => profile.HardCbPct
-        CB_MODE_DCB  => profile.DynamicCbPct
+        CB_MODE_FULL => profile.MaxCbPct
+        CB_MODE_HALF => ( profile.MaxCbPct * 0.5 )
         =>              customPct
     bool applyDecimate = ( decimate and ( layoutMode != LAYOUT_CME ) )
     applyDecimate ? ( rawPct / 10.0 ) : rawPct
@@ -499,7 +476,7 @@ getActiveCmeWindowLabel(AssetProfile profile, bool inPostFix) =>
     else if ( profile.Category == AssetClass.Equity )
         winLabel := session.ismarket ? "RTH (LULD / MWCB)" : "Extended Hours"
     else if ( profile.UsesOfficialSettle )
-        winLabel := "Globex DCB (±" + str.tostring(profile.HardCbPct, "#.#") + "%)"
+        winLabel := "Globex Limit (±" + str.tostring(profile.MaxCbPct, "#.#") + "%)"
     winLabel
 
 
@@ -601,8 +578,8 @@ buildSessionLevels(SessionCycle cycle, AssetProfile profile, string layoutMode, 
                     specs.push(LevelSpec.new(dn20, "-20% L3 Hard Floor",                     LevelRole.TierLimit, inFixColor,     cbSty,             2, true))
 
                 if ( showInnerOnThisSession and inShowImpLevels )
-                    specs.push(LevelSpec.new(math.round_to_mintick(fix * 1.035), "+3.5% DCB", LevelRole.InnerImp, inImpColor, impSty, 1, true))
-                    specs.push(LevelSpec.new(math.round_to_mintick(fix * 0.965), "-3.5% DCB", LevelRole.InnerImp, inImpColor, impSty, 1, true))
+                    specs.push(LevelSpec.new(math.round_to_mintick(fix * 1.035), "+3.5% Half Limit", LevelRole.InnerImp, inImpColor, impSty, 1, true))
+                    specs.push(LevelSpec.new(math.round_to_mintick(fix * 0.965), "-3.5% Half Limit", LevelRole.InnerImp, inImpColor, impSty, 1, true))
 
             else if ( profile.Category == AssetClass.JpEquityIndex )
                 if ( inShowOuterCb )
@@ -614,11 +591,11 @@ buildSessionLevels(SessionCycle cycle, AssetProfile profile, string layoutMode, 
                     specs.push(LevelSpec.new(math.round_to_mintick(fix * 0.84), "-16% L3 Limit", LevelRole.TierLimit, inFixColor,     cbSty,             2, true))
             else
                 if ( inShowOuterCb )
-                    specs.push(LevelSpec.new(math.round_to_mintick(fix + cbWidth), "+" + cbTag + " DCB Variant", LevelRole.OuterCb, inOuterCbColor, cbSty, 2, true))
-                    specs.push(LevelSpec.new(math.round_to_mintick(fix - cbWidth), "-" + cbTag + " DCB Variant", LevelRole.OuterCb, inOuterCbColor, cbSty, 2, true))
+                    specs.push(LevelSpec.new(math.round_to_mintick(fix + cbWidth), "+" + cbTag + " Max Limit", LevelRole.OuterCb, inOuterCbColor, cbSty, 2, true))
+                    specs.push(LevelSpec.new(math.round_to_mintick(fix - cbWidth), "-" + cbTag + " Max Limit", LevelRole.OuterCb, inOuterCbColor, cbSty, 2, true))
                 if ( showInnerOnThisSession and inShowImpLevels )
-                    specs.push(LevelSpec.new(math.round_to_mintick(fix + ( cbWidth * 0.50 )), "+" + formatPctTag(outerCbPct * 0.5) + " Half DCB", LevelRole.InnerImp, inImpColor, impSty, 1, true))
-                    specs.push(LevelSpec.new(math.round_to_mintick(fix - ( cbWidth * 0.50 )), "-" + formatPctTag(outerCbPct * 0.5) + " Half DCB", LevelRole.InnerImp, inImpColor, impSty, 1, true))
+                    specs.push(LevelSpec.new(math.round_to_mintick(fix + ( cbWidth * 0.50 )), "+" + formatPctTag(outerCbPct * 0.5) + " Half Limit", LevelRole.InnerImp, inImpColor, impSty, 1, true))
+                    specs.push(LevelSpec.new(math.round_to_mintick(fix - ( cbWidth * 0.50 )), "-" + formatPctTag(outerCbPct * 0.5) + " Half Limit", LevelRole.InnerImp, inImpColor, impSty, 1, true))
 
     specs
 
