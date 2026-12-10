@@ -103,7 +103,7 @@ bool   inEnableIndicator = input.bool(true,          "Enable Circuit Breaker Ran
 string inLayoutMode      = input.string(LAYOUT_TWIN, "Range Layout", options = [LAYOUT_TWIN, LAYOUT_SINGLE, LAYOUT_CME], tooltip = TT_LAYOUT, active = inEnableIndicator)
 
 // 1. Circuit Breaker & Fixing Price
-string inCbMode          = input.string(CB_MODE_FULL, "Circuit Breaker %", options = [CB_MODE_FULL, CB_MODE_HALF, CB_MODE_CUSTOM], inline = "cbPct", group = GRP_CB, active = inEnableIndicator)
+string inCbMode          = input.string(CB_MODE_HALF, "Circuit Breaker %", options = [CB_MODE_HALF, CB_MODE_FULL, CB_MODE_CUSTOM], inline = "cbPct", group = GRP_CB, active = inEnableIndicator)
 float  inCustomCbPct     = input.float(3.5,           "",                  minval = 0.05, maxval = 50.0, step = 0.05,             inline = "cbPct", group = GRP_CB, tooltip = TT_CB_PCT, active = ( inEnableIndicator and ( inCbMode == CB_MODE_CUSTOM ) ))
 bool   inDecimateCb      = input.bool(false,          "Decimate CB (÷10)",                                                                          group = GRP_CB, tooltip = TT_DECIMATE, active = ( inEnableIndicator and ( inLayoutMode != LAYOUT_CME ) ))
 
