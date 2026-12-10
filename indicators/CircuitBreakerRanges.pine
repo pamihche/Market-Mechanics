@@ -86,7 +86,7 @@ const string TT_ENABLE      = "Master switch for all Circuit Breaker Ranges calc
 const string TT_LAYOUT      = "Twin Tower (C2 / IMP): Projects 0–100% dealing ranges above and below Settlement (EQ) with IMP 10/24/36 subdivisions.\nSingle Range (7-6-7): Projects one -CB to +CB range with EQ at 50% and 7-6-7-10-7-6-7 steps.\nCME Official Limits: Plots exchange hard limit tiers (e.g. ±7%, -13%, -20%)."
 const string TT_CB_PCT      = "Auto Full Max Limit: Uses each asset's full exchange limit (7% US/EU Indices, 8% JP Indices, 10% Metals/Energy/Crypto, 4% FX).\nAuto Half Max Limit: Uses half of the asset's max limit (3.5% US/EU Indices, 4% JP Indices, 5% Metals/Energy/Crypto, 2% FX).\nCustom: Manually specify outer circuit breaker percentage."
 const string TT_DECIMATE    = "Divides the outer circuit breaker percentage by 10 for intraday dealing ranges (e.g. 7.0% -> 0.70%, 3.5% -> 0.35%, 10.0% -> 1.00%, 4.0% -> 0.40%)."
-const string TT_FIX_SRC     = "Auto calculates the new session's Settlement (EQ) at the afternoon rollover (e.g. 16:00 ET on US Indices) and locks onto the official 1D settlement price at the 18:00 ET session open."
+const string TT_FIX_SRC     = "Auto calculates the new session's Settlement (EQ) at the afternoon rollover (e.g. 16:00 ET on US Indices) and locks onto the official 1D settlement price at the 18:00 ET session open.\nCustom overrides only the active (latest) session while historical sessions keep their 1D settlements."
 const string TT_HOLIDAY     = "Carries forward the prior full trading day's Settlement (EQ) when US markets halt early on holidays."
 const string TT_HIST        = "Number of daily sessions rendered on the chart (1 to 20)."
 const string TT_FIX_LINE    = "Visibility, color, and line style for the central Settlement (EQ) price."
@@ -114,7 +114,7 @@ bool   inDecimateCb      = input.bool(false,          "Decimate CB (÷10)",     
 
 string inFixMode         = input.string(FIX_MODE_AUTO, "Settlement (EQ)",  options = [FIX_MODE_AUTO, FIX_MODE_CUSTOM], inline = "fixSrc", group = GRP_CB, active = inEnableIndicator)
 float  inCustomFixPrice  = input.float(0.0,            "",                 minval = 0.0, step = 0.25,                  inline = "fixSrc", group = GRP_CB, tooltip = TT_FIX_SRC, active = ( inEnableIndicator and ( inFixMode == FIX_MODE_CUSTOM ) ))
-bool   inHoldEarlyClose  = input.bool(true,            "Hold Prior Settlement on Early-Close Holidays",                                    group = GRP_CB, tooltip = TT_HOLIDAY, active = ( inEnableIndicator and ( inFixMode == FIX_MODE_AUTO ) ))
+bool   inHoldEarlyClose  = input.bool(true,            "Hold Prior Settlement on Early-Close Holidays",                                    group = GRP_CB, tooltip = TT_HOLIDAY, active = inEnableIndicator)
 
 // 2. Levels & History
 int           inDaysToShow       = input.int(3,                    "Sessions to Display", minval = 1, maxval = MAX_HIST_SESSIONS, group = GRP_LEVELS, tooltip = TT_HIST, active = inEnableIndicator)
@@ -832,11 +832,14 @@ var int                 ChartSec         = timeframe.in_seconds()
 var int                 ChartTfMs        = ( nz(ChartSec, 86400) * 1000 )
 var int                 MaxPostFixTfSec  = Profile.HasHalfHourFix ? 1800 : 3600
 var bool                isAutoFixModeEnabled = ( inFixMode == FIX_MODE_AUTO )
+var bool                HasCustomFixOverride = ( not( isAutoFixModeEnabled ) and ( inCustomFixPrice > 0.0 ) )
+var float               CustomFixRounded     = HasCustomFixOverride ? math.round_to_mintick(inCustomFixPrice) : na
+var bool                NeedDailySettle      = ( not( HasCustomFixOverride ) or ( inDaysToShow > 1 ) )
 var bool                CanDetectPost        = ( timeframe.isintraday and not( na(ChartSec) ) and ( ChartSec <= MaxPostFixTfSec ) )
 var bool                IsOneMinChart        = ( CanDetectPost and ( ChartSec == 60 ) )
 var bool                IsSubMinChart        = ( CanDetectPost and ( ChartSec > 0 ) and ( ChartSec < 60 ) )
-var bool                UseLtf1m             = ( inEnableIndicator and isAutoFixModeEnabled and CanDetectPost and ( ChartSec > 60 ) )
-var bool                NeedHolidayCheck     = ( inEnableIndicator and isAutoFixModeEnabled and inHoldEarlyClose and timeframe.isintraday and Profile.HasEarlyCloseHolidayRule )
+var bool                UseLtf1m             = ( inEnableIndicator and not( HasCustomFixOverride ) and CanDetectPost and ( ChartSec > 60 ) )
+var bool                NeedHolidayCheck     = ( inEnableIndicator and NeedDailySettle and inHoldEarlyClose and timeframe.isintraday and Profile.HasEarlyCloseHolidayRule )
 var float               ActiveOuterCbPct = resolveBaseCbPct(Profile, inCbMode, inCustomCbPct, inDecimateCb, inLayoutMode)
 var int                 MaxStoredCycles  = ( MAX_HIST_SESSIONS + 2 )
 var array<SessionCycle> Cycles           = array.new<SessionCycle>()
@@ -890,7 +893,7 @@ if ( inEnableIndicator )
         float estFix = na
 
         // Reconstruct intraday EQ price ONLY when inside the current trading day
-        if ( inCurrTradingDay and isAutoFixModeEnabled )
+        if ( inCurrTradingDay and ( not( HasCustomFixOverride ) or not( UseLtf1m ) ) )
             if ( UseLtf1m and not( na(currDayLtf1mFix) ) )
                 estFix := currDayLtf1mFix
             else if ( IsOneMinChart and not( na(hlc3[1]) ) and not( na(close[1]) ) )
@@ -986,7 +989,7 @@ if ( inEnableIndicator )
 
     // D. Resolve Equilibrium Prices & Synchronize Drawings on the Last Bar (varip-guarded so 1D request never fires per tick)
     if ( barstate.islast )
-        if ( isAutoFixModeEnabled and ( not( HasFetchedDaily ) or ( LastDailyFetchRefTime != curCycle.SettleRefTime ) ) )
+        if ( NeedDailySettle and ( not( HasFetchedDaily ) or ( LastDailyFetchRefTime != curCycle.SettleRefTime ) ) )
             [t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, c15, c16, c17, c18, c19, c20, c21, c22, c23, c24] = request.security(
                 DailyRefTicker,
                 "1D",
@@ -1021,12 +1024,13 @@ if ( inEnableIndicator )
         int firstDrawIdx = math.max(0, totalCycles - inDaysToShow)
 
         for idx = 0 to ( totalCycles - 1 )
-            SessionCycle c        = Cycles.get(idx)
-            float        priorFix = ( idx > 0 ) ? Cycles.get(idx - 1).FixPrice : na
-            c.PrevFixPrice       := priorFix
+            SessionCycle c         = Cycles.get(idx)
+            bool         isCurrent = ( idx == ( totalCycles - 1 ) )
+            float        priorFix  = ( idx > 0 ) ? Cycles.get(idx - 1).FixPrice : na
+            c.PrevFixPrice        := priorFix
 
-            if ( not( isAutoFixModeEnabled ) )
-                c.FixPrice := ( inCustomFixPrice > 0.0 ) ? math.round_to_mintick(inCustomFixPrice) : c.FixPrice
+            if ( isCurrent and HasCustomFixOverride )
+                c.FixPrice := CustomFixRounded
             else if ( c.IsHolidayHold and not( na(priorFix) ) )
                 c.FixPrice := priorFix
             else if ( c.SettledAtNewDay )
@@ -1053,7 +1057,6 @@ if ( inEnableIndicator )
             if ( idx < firstDrawIdx )
                 c.clearDrawings()
             else
-                bool isCurrent = ( idx == ( totalCycles - 1 ) )
                 synchronizeSessionCycleDrawings(c, Profile, isCurrent, ActiveOuterCbPct, inPostFix, ChartTfMs)
 
         if ( inShowTable )
