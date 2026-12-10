@@ -982,28 +982,26 @@ if ( inEnableIndicator )
     curCycle.SessionHigh := na(curCycle.SessionHigh) ? high : math.max(curCycle.SessionHigh, high)
     curCycle.SessionLow  := na(curCycle.SessionLow)  ? low  : math.min(curCycle.SessionLow,  low)
 
-    // D. Single 1D Primitive Tuple Request (25 Daily Bars) — Called ONLY on barstate.islast (+ bar 0 registration)
-    array<int>   dCloseTimes = na
-    array<float> dCloses     = na
-    if ( ( inFixMode == FIX_MODE_AUTO ) and ( barstate.isfirst or barstate.islast ) )
-        [t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, c15, c16, c17, c18, c19, c20, c21, c22, c23, c24] = request.security(
-            DailyRefTicker,
-            "1D",
-            [time_close, time_close[1], time_close[2], time_close[3], time_close[4], time_close[5], time_close[6], time_close[7], time_close[8], time_close[9], time_close[10], time_close[11], time_close[12], time_close[13], time_close[14], time_close[15], time_close[16], time_close[17], time_close[18], time_close[19], time_close[20], time_close[21], time_close[22], time_close[23], time_close[24], close, close[1], close[2], close[3], close[4], close[5], close[6], close[7], close[8], close[9], close[10], close[11], close[12], close[13], close[14], close[15], close[16], close[17], close[18], close[19], close[20], close[21], close[22], close[23], close[24]],
-            gaps                  = barmerge.gaps_off,
-            lookahead             = barmerge.lookahead_on,
-            ignore_invalid_symbol = true,
-            calc_bars_count       = 35
-        )
-        if ( barstate.islast )
+    // D. Resolve Settlement Prices & Synchronize Drawings on the Last Bar
+    if ( barstate.islast )
+        array<int>   dCloseTimes = na
+        array<float> dCloses     = na
+        if ( inFixMode == FIX_MODE_AUTO )
+            [t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, c15, c16, c17, c18, c19, c20, c21, c22, c23, c24] = request.security(
+                DailyRefTicker,
+                "1D",
+                [time_close, time_close[1], time_close[2], time_close[3], time_close[4], time_close[5], time_close[6], time_close[7], time_close[8], time_close[9], time_close[10], time_close[11], time_close[12], time_close[13], time_close[14], time_close[15], time_close[16], time_close[17], time_close[18], time_close[19], time_close[20], time_close[21], time_close[22], time_close[23], time_close[24], close, close[1], close[2], close[3], close[4], close[5], close[6], close[7], close[8], close[9], close[10], close[11], close[12], close[13], close[14], close[15], close[16], close[17], close[18], close[19], close[20], close[21], close[22], close[23], close[24]],
+                gaps                  = barmerge.gaps_off,
+                lookahead             = barmerge.lookahead_on,
+                ignore_invalid_symbol = true,
+                calc_bars_count       = 35
+            )
             dCloseTimes := array.from(t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24)
             dCloses     := array.from(c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, c15, c16, c17, c18, c19, c20, c21, c22, c23, c24)
 
-    // E. Resolve Settlement Prices & Synchronize Drawings on the Last Bar
-    if ( barstate.islast )
-        int    totalCycles = Cycles.size()
+        int    totalCycles  = Cycles.size()
         int    firstDrawIdx = math.max(0, totalCycles - inDaysToShow)
-        string officialTag = Profile.UsesOfficialSettle ? "SET" : ( Profile.UsesOfficialRthCls ? "RTH Close" : "1D Close" )
+        string officialTag  = Profile.UsesOfficialSettle ? "SET" : ( Profile.UsesOfficialRthCls ? "RTH Close" : "1D Close" )
 
         for idx = 0 to ( totalCycles - 1 )
             SessionCycle c        = Cycles.get(idx)
