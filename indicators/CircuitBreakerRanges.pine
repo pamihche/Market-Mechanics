@@ -2,7 +2,7 @@
 // © PaMihChe
 
 //@version=6
-indicator("Circuit Breaker Ranges", shorttitle = "CB Ranges", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 200)
+indicator("Circuit Breaker Ranges", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 200)
 
 
 //====================================================================
@@ -120,19 +120,19 @@ bool   inHoldEarlyClose  = input.bool(true,            "Hold Prior Settlement on
 int           inDaysToShow       = input.int(3,                    "Sessions to Display", minval = 1, maxval = MAX_HIST_SESSIONS, group = GRP_LEVELS, tooltip = TT_HIST, active = inEnableIndicator)
 
 bool          inShowFixLine      = input.bool(true,                "Settlement (EQ)",     inline = "fixSty", group = GRP_LEVELS, active = inEnableIndicator)
-color         inFixColor         = input.color(#B91C1CFF,          "",                    inline = "fixSty", group = GRP_LEVELS, active = ( inEnableIndicator and inShowFixLine ))
+color         inFixColor         = input.color(#F23645FF,          "",                    inline = "fixSty", group = GRP_LEVELS, active = ( inEnableIndicator and inShowFixLine ))
 LineStyleType inFixStyle         = input.enum(LineStyleType.Solid, "",                    inline = "fixSty", group = GRP_LEVELS, tooltip = TT_FIX_LINE, active = ( inEnableIndicator and inShowFixLine ))
 
 bool          inShowOuterCb      = input.bool(true,                "Outer CB (±100%)",    inline = "cbSty",  group = GRP_LEVELS, active = inEnableIndicator)
-color         inOuterCbColor     = input.color(#1E40AFFF,          "",                    inline = "cbSty",  group = GRP_LEVELS, active = ( inEnableIndicator and inShowOuterCb ))
+color         inOuterCbColor     = input.color(#2962FFFF,          "",                    inline = "cbSty",  group = GRP_LEVELS, active = ( inEnableIndicator and inShowOuterCb ))
 LineStyleType inOuterCbStyle     = input.enum(LineStyleType.Solid, "",                    inline = "cbSty",  group = GRP_LEVELS, tooltip = TT_OUTER_CB, active = ( inEnableIndicator and inShowOuterCb ))
 
 bool          inShowCeLevels     = input.bool(true,                 "Midpoints (CE 50%)", inline = "ceSty",  group = GRP_LEVELS, active = ( inEnableIndicator and ( inLayoutMode != LAYOUT_CME ) ))
-color         inCeColor          = input.color(#B45309FF,           "",                   inline = "ceSty",  group = GRP_LEVELS, active = ( inEnableIndicator and inShowCeLevels and ( inLayoutMode != LAYOUT_CME ) ))
+color         inCeColor          = input.color(#FF9800FF,           "",                   inline = "ceSty",  group = GRP_LEVELS, active = ( inEnableIndicator and inShowCeLevels and ( inLayoutMode != LAYOUT_CME ) ))
 LineStyleType inCeStyle          = input.enum(LineStyleType.Dashed, "",                   inline = "ceSty",  group = GRP_LEVELS, tooltip = TT_CE_LINE, active = ( inEnableIndicator and inShowCeLevels and ( inLayoutMode != LAYOUT_CME ) ))
 
 bool          inShowImpLevels    = input.bool(true,                 "IMP / 7-6-7 Levels", inline = "impSty", group = GRP_LEVELS, active = inEnableIndicator)
-color         inImpColor         = input.color(#334155FF,           "",                   inline = "impSty", group = GRP_LEVELS, active = ( inEnableIndicator and inShowImpLevels ))
+color         inImpColor         = input.color(#787B86CC,           "",                   inline = "impSty", group = GRP_LEVELS, active = ( inEnableIndicator and inShowImpLevels ))
 LineStyleType inImpStyle         = input.enum(LineStyleType.Dotted, "",                   inline = "impSty", group = GRP_LEVELS, tooltip = TT_IMP_LINE, active = ( inEnableIndicator and inShowImpLevels ))
 
 bool          inShowImpZoneFill  = input.bool(true,                 "Shade IMP 10 / Void", inline = "zoneFl", group = GRP_LEVELS, active = ( inEnableIndicator and ( inLayoutMode != LAYOUT_CME ) ))
