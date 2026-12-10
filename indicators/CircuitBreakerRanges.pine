@@ -843,11 +843,12 @@ var string              DailyRefTicker   = Profile.UsesOfficialSettle ? ticker.m
 var int                 ChartSec         = timeframe.in_seconds()
 var int                 ChartTfMs        = ( nz(ChartSec, 86400) * 1000 )
 var int                 MaxPostFixTfSec  = Profile.HasHalfHourFix ? 1800 : 3600
-var bool                CanDetectPost    = ( timeframe.isintraday and not( na(ChartSec) ) and ( ChartSec <= MaxPostFixTfSec ) )
-var bool                IsOneMinChart    = ( CanDetectPost and ( ChartSec == 60 ) )
-var bool                IsSubMinChart    = ( CanDetectPost and ( ChartSec > 0 ) and ( ChartSec < 60 ) )
-var bool                UseLtf1m         = ( inEnableIndicator and ( inFixMode == FIX_MODE_AUTO ) and CanDetectPost and ( ChartSec > 60 ) )
-var bool                NeedHolidayCheck = ( inEnableIndicator and ( inFixMode == FIX_MODE_AUTO ) and inHoldEarlyClose and timeframe.isintraday and Profile.HasEarlyCloseHolidayRule )
+var bool                isAutoFixModeEnabled = ( inFixMode == FIX_MODE_AUTO )
+var bool                CanDetectPost        = ( timeframe.isintraday and not( na(ChartSec) ) and ( ChartSec <= MaxPostFixTfSec ) )
+var bool                IsOneMinChart        = ( CanDetectPost and ( ChartSec == 60 ) )
+var bool                IsSubMinChart        = ( CanDetectPost and ( ChartSec > 0 ) and ( ChartSec < 60 ) )
+var bool                UseLtf1m             = ( inEnableIndicator and isAutoFixModeEnabled and CanDetectPost and ( ChartSec > 60 ) )
+var bool                NeedHolidayCheck     = ( inEnableIndicator and isAutoFixModeEnabled and inHoldEarlyClose and timeframe.isintraday and Profile.HasEarlyCloseHolidayRule )
 var float               ActiveOuterCbPct = resolveBaseCbPct(Profile, inCbMode, inCustomCbPct, inDecimateCb, inLayoutMode)
 var int                 MaxStoredCycles  = ( MAX_HIST_SESSIONS + 2 )
 var array<SessionCycle> Cycles           = array.new<SessionCycle>()
@@ -895,7 +896,7 @@ if ( inEnableIndicator )
         string estTag = "Fix Close"
 
         // Reconstruct intraday fixing price ONLY when inside the current trading day
-        if ( inCurrTradingDay and ( inFixMode == FIX_MODE_AUTO ) )
+        if ( inCurrTradingDay and isAutoFixModeEnabled )
             if ( UseLtf1m and not( na(currDayLtf1mFix) ) )
                 estFix := currDayLtf1mFix
                 estTag := "Fix 1m"
@@ -994,7 +995,7 @@ if ( inEnableIndicator )
 
     // D. Resolve Settlement Prices & Synchronize Drawings on the Last Bar (varip-guarded so 1D request never fires per tick)
     if ( barstate.islast )
-        if ( ( inFixMode == FIX_MODE_AUTO ) and ( not( HasFetchedDaily ) or ( LastDailyFetchRefTime != curCycle.SettleRefTime ) ) )
+        if ( isAutoFixModeEnabled and ( not( HasFetchedDaily ) or ( LastDailyFetchRefTime != curCycle.SettleRefTime ) ) )
             [t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, c15, c16, c17, c18, c19, c20, c21, c22, c23, c24] = request.security(
                 DailyRefTicker,
                 "1D",
@@ -1018,7 +1019,7 @@ if ( inEnableIndicator )
             float        priorFix = ( idx > 0 ) ? Cycles.get(idx - 1).FixPrice : na
             c.PrevFixPrice       := priorFix
 
-            if ( inFixMode == FIX_MODE_CUSTOM )
+            if ( not( isAutoFixModeEnabled ) )
                 c.FixPrice     := ( inCustomFixPrice > 0.0 ) ? math.round_to_mintick(inCustomFixPrice) : c.FixPrice
                 c.FixSourceTag := "Custom"
             else if ( c.IsHolidayHold and not( na(priorFix) ) )
