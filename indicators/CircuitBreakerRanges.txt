@@ -1,0 +1,102 @@
+█ [b]OVERVIEW[/b]
+
+[b]Circuit Breaker Ranges[/b] projects institutional daily dealing ranges, internal liquidity subdivisions, and exchange price-limit tiers anchored directly to each session's official [b]Settlement (EQ)[/b] price. The script automatically detects the active instrument class—across US and global equity index futures ($CME_MINI:NQ1!, $CME_MINI:ES1!), metals ($COMEX:GC1!), energy ($NYMEX:CL1!), FX ($CME:6E1!), crypto ($CME:BTC1!), and equities ($AMEX:SPY)—and aligns both its circuit breaker percentages and intraday settlement rollover schedules in Eastern Time ([i]America/New_York[/i]).
+
+
+█ [b]CONCEPTS & METHODOLOGY[/b]
+
+Exchange circuit breakers and daily price limits are calculated as fixed percentage bands around a contract's prior daily [b]Settlement (EQ)[/b] price rather than its midnight open or arbitrary session close. Dividing those outer price limits into structured Dealing Ranges exposes key intraday equilibrium, midpoint, and imbalance zones where algorithmic liquidity frequently interacts with price.
+
+[b]1. Two-Stage Daily Settlement Rollover (ET)[/b]
+On CME and global futures, the daily settlement fixing window completes in the afternoon prior to the 17:00–18:00 ET maintenance break, before the new 1D candle opens at 18:00 ET:
+[list]
+[*][b]Afternoon Fixing Rollover:[/b] At the exact start of the post-fix session (16:00 ET for Indices/Equities/Crypto, 15:00 ET for FX, 14:30 ET for Energy, and 13:30 ET for Metals), the prior session's levels terminate and the new session's ranges project immediately using the reconstructed 30s / 60s fixing price from 1m or sub-minute data.
+[*][b]Official 1D Settlement Lock:[/b] When the new 1D session opens (18:00 ET on Globex or Regular Trading Hours on equities), the indicator automatically locks onto the exchange's official 1D Settlement (SET) packet (or official 16:00 ET regular-session close on stocks and cash indices).
+[*][b]Early-Close Holiday Protection:[/b] On US early-close holidays (when futures halt early around 13:00–13:15 ET without an afternoon settlement fix), the script optionally carries forward the prior full session's Settlement (EQ) in accordance with exchange rules.
+[*][b]Bar Replay Compatibility:[/b] Includes dedicated state tracking for TradingView Bar Replay so stepping across 16:00 ET and 18:00 ET preserves the reconstructed settlement anchor cleanly without jumping to unclosed cut-off prices.
+[/list]
+
+[b]2. Auto-Detected Asset Classes & Base Limits[/b]
+[list]
+[*][b]US & Global Equity Index Futures[/b] ($CME_MINI:ES1!, $CME_MINI:NQ1!, $CBOT_MINI:YM1!, $CME_MINI:RTY1!, FDAX, FESX): [b]7.0%[/b] Full Max Limit  |  [b]3.5%[/b] Half Max Limit  |  16:00 ET rollover
+[*][b]JP Equity Index Futures[/b] (NIY, NKD): [b]8.0%[/b] Full Max Limit  |  [b]4.0%[/b] Half Max Limit  |  16:00 ET rollover
+[*][b]COMEX Metals[/b] ($COMEX:GC1!, $COMEX:SI1!, $COMEX:HG1!): [b]10.0%[/b] Full Max Limit  |  [b]5.0%[/b] Half Max Limit  |  13:30 ET rollover
+[*][b]NYMEX Energy[/b] ($NYMEX:CL1!, $NYMEX:NG1!, RB, HO): [b]10.0%[/b] Full Max Limit  |  [b]5.0%[/b] Half Max Limit  |  14:30 ET rollover
+[*][b]FX Futures & Spot FX[/b] ($CME:6E1!, $CME:6J1!, EURUSD): [b]4.0%[/b] Full Max Limit  |  [b]2.0%[/b] Half Max Limit  |  15:00 ET rollover
+[*][b]Crypto Futures & Spot[/b] ($CME:BTC1!, BTCUSD): [b]10.0%[/b] Full Max Limit  |  [b]5.0%[/b] Half Max Limit  |  16:00 ET rollover
+[*][b]US Equities & Cash Indices[/b] ($AMEX:SPY, $NASDAQ:QQQ, SPX, NDX): [b]7.0%[/b] Full Max Limit  |  [b]3.5%[/b] Half Max Limit  |  16:00 ET RTH close anchor
+[/list]
+
+
+█ [b]RANGE LAYOUTS & CALCULATIONS[/b]
+
+Let [b]EQ[/b] denote the session Settlement price and [b]W = EQ × (CB% / 100)[/b] denote the active Circuit Breaker width:
+
+[b]1. Twin Tower (C2 / IMP) — Default[/b]
+Projects two symmetrical 0%–100% dealing ranges—one expanding above EQ to +CB and one expanding below EQ to -CB:
+[list]
+[*][b]Settlement (EQ):[/b] Central equilibrium anchor (0%).
+[*][b]Outer CB (±100%):[/b] EQ ± W (e.g., ±3.5% in [i]Auto Half Max Limit[/i] or ±7.0% in [i]Auto Full Max Limit[/i]).
+[*][b]Midpoints (CE 50%):[/b] Consequent Encroachment of the upper and lower ranges (EQ ± 0.50 × W).
+[*][b]IMP 36 / 24 / 10 Subdivisions:[/b] Internal harmonic partitions at ±14% (IMP36), ±26% (IMP24), ±40% (IMP10), ±60% (IMP10), ±74% (IMP24), and ±86% (IMP36).
+[*][b]Shaded IMP 10 Band:[/b] Highlights the central 40%–60% equilibrium corridor inside both upper and lower towers.
+[/list]
+
+[b]2. Single Range (7-6-7)[/b]
+Treats the full span from -CB (0%) to +CB (100%) as one unified dealing range (2 × W) with EQ centered at 50%:
+[list]
+[*][b]Outer Boundaries:[/b] 0% (-CB) and 100% (+CB).
+[*][b]Quadrant Midpoints (CE):[/b] 25% CE and 75% CE.
+[*][b]7-6-7-10-7-6-7 Sequence:[/b] Internal subdivisions at 7%, 13%, 20%, 30%, 37%, 43%, 57%, 63%, 70%, 80%, 87%, and 93%, with shaded 20%–30% and 70%–80% liquidity void bands.
+[/list]
+
+[b]3. CME Official Limits[/b]
+Plots the exchange's regulatory circuit breaker tiers:
+[list]
+[*][b]US Equity Index / Equities:[/b] +7% ETH Limit, -7% Level 1, -13% Level 2, and -20% Level 3 Hard Floor (including CME's 16:00–17:00 ET afternoon floor clamp ensuring the new -7% limit never undercuts the expiring session's -20% floor), plus ±3.5% half-limit references.
+[*][b]JP Equity Index:[/b] ±8% L1, ±12% L2, and ±16% L3 tiers.
+[*][b]Metals / Energy / FX / Crypto:[/b] ±Max Limit and ±Half Limit bands.
+[/list]
+
+[quote]
+[b]Tip — Intraday Decimated Ranges (÷10):[/b] Enabling [i]Decimate CB (÷10)[/i] scales the outer percentage down by a factor of 10 (for example, 7.0% → 0.70% or 3.5% → 0.35%) to frame tighter micro dealing ranges on low-volatility days.
+[/quote]
+
+
+█ [b]SETTINGS[/b]
+
+[b]Master Controls[/b]
+[list]
+[*][b]Enable Circuit Breaker Ranges:[/b] Master visibility and calculation toggle.
+[*][b]Range Layout:[/b] Select between [i]Twin Tower (C2 / IMP)[/i], [i]Single Range (7-6-7)[/i], or [i]CME Official Limits[/i].
+[/list]
+
+[b]Circuit Breaker & Settlement[/b]
+[list]
+[*][b]Circuit Breaker %:[/b] Choose [i]Auto Half Max Limit[/i] (default, e.g. 3.5% on US Indices), [i]Auto Full Max Limit[/i] (e.g. 7.0% on US Indices), or [i]Custom[/i] to specify any custom percentage.
+[*][b]Decimate CB (÷10):[/b] Divides the active outer CB percentage by 10.
+[*][b]Settlement (EQ):[/b] [i]Auto[/i] resolves official 1D settlements and afternoon fixing rollovers automatically; [i]Custom[/i] overrides only the active (latest) session with a manual price while preserving official 1D settlements on past sessions.
+[*][b]Hold Prior Settlement on Early-Close Holidays:[/b] Retains the prior full session's Settlement (EQ) when US futures close early on holidays.
+[/list]
+
+[b]Levels & History[/b]
+[list]
+[*][b]Sessions to Display:[/b] Number of daily sessions (1 to 20) rendered on the chart.
+[*][b]Level Toggles, Colors & Line Styles:[/b] Independent visibility, color, and line-style controls for [i]Settlement (EQ)[/i], [i]Outer CB (±100%)[/i], [i]Midpoints (CE 50%)[/i], [i]IMP / 7-6-7 Levels[/i], and [i]Shade IMP 10 / Void[/i].
+[*][b]Show Inner Levels on Past Sessions:[/b] Toggles internal CE and IMP subdivisions on historical sessions while always displaying historical EQ and ±CB boundaries.
+[/list]
+
+[b]Labels & Info Table[/b]
+[list]
+[*][b]Show Right-Edge Labels:[/b] Displays level tags and exact tick-rounded prices on the active session with configurable bar offset.
+[*][b]Show Info Table:[/b] Compact summary dashboard ([i]Bottom Right[/i], [i]Top Right[/i], [i]Top Left[/i], or [i]Bottom Left[/i]) with [i]Light[/i] and [i]Dark[/i] themes displaying the detected asset category, active Settlement price, Active Range (% and points), active CME Session Rule window, and real-time CB Status breach tracking.
+[/list]
+
+
+█ [b]USAGE & PERFORMANCE NOTES[/b]
+
+[list]
+[*][b]Timeframe Support:[/b] Works on all timeframes from sub-minute (1S–30S) and intraday (1m–4h) up to 1D. Afternoon rollover detection operates on intraday timeframes whose period divides the post-fix session (≤ 1h for 16:00 ET / 15:00 ET markets; ≤ 30m for 13:30 ET Metals and 14:30 ET Energy).
+[*][b]Continuous Futures Symbols:[/b] For the most accurate historical settlements on CME futures, use front-month or continuous contracts (1!) with standard session hours (ETH) enabled on the chart.
+[*][b]Lightweight Execution:[/b] Engineered for minimal CPU footprint—daily settlements are fetched in a single state-guarded batch request rather than per-bar or per-tick security calls, and all drawings use native time coordinates with zero max_bars_back buffer overhead.
+[/list]
