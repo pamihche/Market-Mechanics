@@ -132,7 +132,7 @@ color         inCeColor          = input.color(#FF9800FF,           "",         
 LineStyleType inCeStyle          = input.enum(LineStyleType.Dashed, "",                   inline = "ceSty",  group = GRP_LEVELS, tooltip = TT_CE_LINE, active = ( inEnableIndicator and inShowCeLevels and ( inLayoutMode != LAYOUT_CME ) ))
 
 bool          inShowImpLevels    = input.bool(true,                 "IMP / 7-6-7 Levels", inline = "impSty", group = GRP_LEVELS, active = inEnableIndicator)
-color         inImpColor         = input.color(#787B86CC,           "",                   inline = "impSty", group = GRP_LEVELS, active = ( inEnableIndicator and inShowImpLevels ))
+color         inImpColor         = input.color(#636363FF,           "",                   inline = "impSty", group = GRP_LEVELS, active = ( inEnableIndicator and inShowImpLevels ))
 LineStyleType inImpStyle         = input.enum(LineStyleType.Dotted, "",                   inline = "impSty", group = GRP_LEVELS, tooltip = TT_IMP_LINE, active = ( inEnableIndicator and inShowImpLevels ))
 
 bool          inShowImpZoneFill  = input.bool(true,                 "Shade IMP 10 / Void", inline = "zoneFl", group = GRP_LEVELS, active = ( inEnableIndicator and ( inLayoutMode != LAYOUT_CME ) ))
@@ -732,12 +732,10 @@ resolveTablePosition(string posStr) =>
 
 
 renderInfoTable(table tbl, AssetProfile profile, SessionCycle activeCycle, float outerCbPct, bool inPostFixNow, bool isLightBg) =>
-    color bgHeader = isLightBg ? #F1F5F9FF : #111318FF
-    color bgRow    = isLightBg ? #FFFFFFFF : #000000FF
-    color txtTitle = isLightBg ? #0F172AFF : #FFFFFFFF
-    color txtBadge = isLightBg ? #1D4ED8FF : #60A5FAFF
-    color txtLabel = isLightBg ? #334155FF : #D1D5DBFF
-    color txtVal   = isLightBg ? #0F172AFF : #FFFFFFFF
+    color bgHeader    = isLightBg ? #E2E8F0FF : #1E222DFF
+    color bgRow       = isLightBg ? #FFFFFFFF : #000000FF
+    color txtColor    = isLightBg ? #000000FF : #FFFFFFFF
+    color txtCategory = isLightBg ? #1E40AFFF : #60A5FAFF
 
     string eqStr    = na(activeCycle) or na(activeCycle.FixPrice) ? "—" : str.tostring(activeCycle.FixPrice, format.mintick)
     float  ptsWidth = na(activeCycle) or na(activeCycle.FixPrice) ? na  : math.round_to_mintick(activeCycle.FixPrice * ( outerCbPct / 100.0 ))
@@ -745,7 +743,7 @@ renderInfoTable(table tbl, AssetProfile profile, SessionCycle activeCycle, float
     string winStr   = getActiveCmeWindowLabel(profile, inPostFixNow)
 
     string breachStr  = "Inside ±CB"
-    color  breachCol  = isLightBg ? #475569FF : #94A3B8FF
+    color  breachCol  = txtColor
     bool   isBreached = false
     if ( not( na(activeCycle) ) and not( na(activeCycle.FixPrice) ) and not( na(ptsWidth) ) )
         float topCb         = math.round_to_mintick(activeCycle.FixPrice + ptsWidth)
@@ -765,19 +763,19 @@ renderInfoTable(table tbl, AssetProfile profile, SessionCycle activeCycle, float
             breachCol  := isLightBg ? #B91C1CFF : #F87171FF
             isBreached := true
 
-    tbl.cell(0, 0, "Circuit Breaker Ranges", text_color = txtTitle,  bgcolor = bgHeader, text_size = size.small, text_halign = text.align_left,  text_formatting = text.format_bold)
-    tbl.cell(1, 0, profile.CategoryName,     text_color = txtBadge,  bgcolor = bgHeader, text_size = size.small, text_halign = text.align_right, text_formatting = text.format_bold)
+    tbl.cell(0, 0, "Circuit Breaker Ranges", text_color = txtColor,    bgcolor = bgHeader, text_size = size.small, text_halign = text.align_left,  text_formatting = text.format_bold)
+    tbl.cell(1, 0, profile.CategoryName,     text_color = txtCategory, bgcolor = bgHeader, text_size = size.small, text_halign = text.align_right, text_formatting = text.format_bold)
 
-    tbl.cell(0, 1, "Settlement",             text_color = txtLabel,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
-    tbl.cell(1, 1, eqStr,                    text_color = txtVal,    bgcolor = bgRow,    text_size = size.small, text_halign = text.align_right, text_formatting = text.format_bold)
+    tbl.cell(0, 1, "Settlement",             text_color = txtColor,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
+    tbl.cell(1, 1, eqStr,                    text_color = txtColor,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_right, text_formatting = text.format_bold)
 
-    tbl.cell(0, 2, "Active Range",           text_color = txtLabel,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
-    tbl.cell(1, 2, cbStr,                    text_color = txtVal,    bgcolor = bgRow,    text_size = size.small, text_halign = text.align_right)
+    tbl.cell(0, 2, "Active Range",           text_color = txtColor,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
+    tbl.cell(1, 2, cbStr,                    text_color = txtColor,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_right)
 
-    tbl.cell(0, 3, "Session Rule",           text_color = txtLabel,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
-    tbl.cell(1, 3, winStr,                   text_color = txtVal,    bgcolor = bgRow,    text_size = size.small, text_halign = text.align_right)
+    tbl.cell(0, 3, "Session Rule",           text_color = txtColor,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
+    tbl.cell(1, 3, winStr,                   text_color = txtColor,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_right)
 
-    tbl.cell(0, 4, "CB Status",              text_color = txtLabel,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
+    tbl.cell(0, 4, "CB Status",              text_color = txtColor,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
     tbl.cell(1, 4, breachStr,                text_color = breachCol, bgcolor = bgRow,    text_size = size.small, text_halign = text.align_right, text_formatting = isBreached ? text.format_bold : text.format_none)
     true
 
@@ -1063,8 +1061,8 @@ if ( inEnableIndicator )
             if ( na(InfoTable) or ( LastTablePos != inTablePos ) )
                 if ( not( na(InfoTable) ) )
                     InfoTable.delete()
-                color tblBorder = IsLightTable ? #E2E8F0FF : #1E222DFF
-                color tblFrame  = IsLightTable ? #CBD5E1FF : #2E323DFF
+                color tblBorder = IsLightTable ? #94A3B8FF : #525866FF
+                color tblFrame  = IsLightTable ? #475569FF : #787B86FF
                 InfoTable      := table.new(resolveTablePosition(inTablePos), 2, 5, frame_color = tblFrame, frame_width = 1, border_width = 1, border_color = tblBorder)
                 LastTablePos   := inTablePos
             renderInfoTable(InfoTable, Profile, curCycle, ActiveOuterCbPct, inPostFix, IsLightTable)
