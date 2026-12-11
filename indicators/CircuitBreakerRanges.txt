@@ -12,14 +12,14 @@ This indicator [b]automatically[/b] detects the asset category, daily Settlement
 Rather than anchoring levels to midnight open or an arbitrary candle close, the [i]Twin Tower[/i] method builds each day's map in three simple steps:
 
 [b]1. Anchor to the Official Daily Settlement (EQ)[/b]
-Exchanges calculate daily price limits from each market's official afternoon Settlement (Fixing) price, tracked automatically in New York time ([i]America/New_York[/i]):
+Exchanges calculate daily price limits from each market's official daily Settlement price, tracked automatically in New York time ([i]America/New_York[/i]):
 [list]
 [*][b]16:00 ET:[/b] Indices, Stocks, and Crypto
 [*][b]15:00 ET:[/b] Forex (FX)
 [*][b]14:30 ET:[/b] Energy
 [*][b]13:30 ET:[/b] Metals
 [/list]
-As soon as the afternoon fix completes, the previous day's levels end and the new session's levels begin. On US early-close holidays (when no afternoon fix occurs), the indicator carries forward the prior full day's Settlement price ("Time Distortion").
+As soon as each market reaches its daily settlement time, the previous day's levels end and the new session's levels begin. On US early-close holidays (when markets close early and no afternoon settlement occurs), the indicator carries forward the prior full day's Settlement price ("Time Distortion").
 
 [b]2. Set the Outer Circuit Breaker Width (±CB)[/b]
 The script automatically detects the chart's asset class and applies its exchange limit:
