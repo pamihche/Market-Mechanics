@@ -2,7 +2,9 @@
 
 [b]Circuit Breaker Ranges[/b] is an advanced automated implementation of the framework presented in the book [i]Twin Tower Trade Plan[/i] by [b]Hopiplaka[/b].
 
-Every trading day, CME Group and global exchanges set upper and lower [b]Circuit Breaker[/b] price limits measured from the day's official [b]Settlement (EQ)[/b] price. This indicator automatically detects the asset category, daily Settlement price, and Circuit Breaker percentages—plotting the upper and lower boundaries and dividing the range into clean intraday levels across Futures, Indices, Forex, Crypto, and Stocks without any user intervention.
+Every trading day, CME Group and global exchanges set upper and lower [b]Circuit Breaker[/b] price limits measured from the day's official [b]Settlement (EQ)[/b] price.
+
+This indicator automatically detects the asset category, daily Settlement price, and Circuit Breaker percentages, plotting the upper and lower boundaries and dividing the range into clean intraday levels across Futures, Indices, Forex, Crypto, and Stocks without any user intervention.
 
 
 █ [b]HOW IT WORKS[/b]
@@ -32,26 +34,26 @@ The script automatically detects the chart's asset class and applies its exchang
 Using CME's three circuit breaker numbers ([b]7%[/b], [b]13%[/b], and [b]20%[/b]), the space between Settlement (EQ) and the outer Circuit Breakers (±CB) is split into the [b]7-6-7-10-7-6-7[/b] sequence, Consequent Encroachment midpoints ([b]CE[/b]), and [b]IMP[/b] ([i]Intended Market Profile[/i]) nodes ([b]IMP 10[/b], [b]IMP 24[/b], and [b]IMP 36[/b]).
 
 [quote]
-[b]Tip — Tighter Intraday Ranges (Decimate ÷10):[/b] Full circuit breaker bands are wide on normal days. Turning on [i]Decimate CB (÷10)[/i] divides the active percentage by 10 (for example, 3.5% → 0.35% or 7.0% → 0.70%) to create practical intraday ranges, just as described in [i]Twin Tower Trade Plan[/i].
+[b]Tip (Decimate ÷10):[/b] Full circuit breaker bands are wide on normal days. Turning on [i]Decimate CB (÷10)[/i] divides the active percentage by 10 (for example, 3.5% → 0.35% or 7.0% → 0.70%) to create practical intraday ranges, just as described in [i]Twin Tower Trade Plan[/i].
 [/quote]
 
 
 █ [b]THREE RANGE LAYOUTS[/b]
 
-[b]1. Twin Tower (C2 / IMP) — Default[/b]
-Stacks two mirror-image 0%–100% ranges ("Twin Towers")—an Upper Tower from EQ up to +CB, and a Lower Tower from EQ down to -CB:
+[b]1. Twin Tower (C2 / IMP) (Default)[/b]
+Stacks two mirror-image 0% to 100% ranges ("Twin Towers"): an Upper Tower from EQ up to +CB, and a Lower Tower from EQ down to -CB.
 [list]
 [*][b]Settlement (EQ):[/b] Central 0% anchor between both towers.
 [*][b]Outer CB (±100%):[/b] Top of the Upper Tower (+CB) and bottom of the Lower Tower (-CB).
 [*][b]Midpoints (CE 50%):[/b] Halfway mark of each tower.
-[*][b]IMP 36 / 24 / 10 Nodes:[/b] The book's three concentric [i]Intended Market Profile[/i] ranges inside each tower at ±14% (IMP36 / CBDR), ±26% (IMP24 / AR), ±40% (IMP10 / FLOUT), ±60% (IMP10), ±74% (IMP24), and ±86% (IMP36), with the central 40%–60% [b]IMP 10[/b] band shaded.
+[*][b]IMP 36 / 24 / 10 Nodes:[/b] The book's three concentric [i]Intended Market Profile[/i] ranges inside each tower at ±14% (IMP36 / CBDR), ±26% (IMP24 / AR), ±40% (IMP10 / FLOUT), ±60% (IMP10), ±74% (IMP24), and ±86% (IMP36), with the central 40% to 60% [b]IMP 10[/b] band shaded.
 [/list]
 
 [b]2. Single Range (7-6-7)[/b]
 Combines -CB (0%) to +CB (100%) into one single range with EQ in the middle (50%):
 [list]
 [*][b]Midpoints (CE):[/b] 25% CE and 75% CE.
-[*][b]7-6-7-10-7-6-7 Sequence:[/b] Internal levels at 7%, 13%, 20%, 30%, 37%, 43%, 57%, 63%, 70%, 80%, 87%, and 93%, with the 20%–30% and 70%–80% void zones shaded.
+[*][b]7-6-7-10-7-6-7 Sequence:[/b] Internal levels at 7%, 13%, 20%, 30%, 37%, 43%, 57%, 63%, 70%, 80%, 87%, and 93%, with the 20% to 30% and 70% to 80% void zones shaded.
 [/list]
 
 [b]3. CME Official Limits[/b]
