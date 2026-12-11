@@ -863,7 +863,7 @@ bool inPostFix        = ( inEnableIndicator and CanDetectPost and not( na(time(t
 bool isPostFixStart   = ( inPostFix and not( inPostFix[1] ) and ( bar_index > 0 ) )
 bool isNewDay         = timeframe.change("1D")
 
-if ( inEnableIndicator )
+if ( inEnableIndicator and timeframe.isintraday )
     // 1. 1m Reconstruction Request — Guarded by varip so it executes ONCE on the first tick of Post-Fix start (+ bar 0 registration)
     float currDayLtf1mFix = Cached1mFix
     if ( UseLtf1m and ( barstate.isfirst or ( inCurrTradingDay and isPostFixStart and ( Last1mFetchTime != time ) ) ) )
