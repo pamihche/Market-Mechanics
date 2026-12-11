@@ -31,7 +31,12 @@ The script automatically detects the chart's asset class and applies its exchang
 [/list]
 
 [b]3. Divide the Range Using the 7 / 13 / 20 Sequence[/b]
-Using CME's three circuit breaker numbers ([b]7%[/b], [b]13%[/b], and [b]20%[/b]), the space between Settlement (EQ) and the outer Circuit Breakers (±CB) is split into the [b]7-6-7-10-7-6-7[/b] sequence, Consequent Encroachment midpoints ([b]CE[/b]), and [b]IMP[/b] ([i]Intended Market Profile[/i]) nodes ([b]IMP 10[/b], [b]IMP 24[/b], and [b]IMP 36[/b]).
+Using CME's three circuit breaker numbers ([b]7%[/b], [b]13%[/b], and [b]20%[/b]), the space between Settlement (EQ) and the outer Circuit Breakers (±CB) is divided into three level types:
+[list]
+[*][b]Midpoints (CE):[/b] Consequent Encroachment halfway marks of the dealing range.
+[*][b]IMP Nodes (IMP 10 / 24 / 36):[/b] Concentric [i]Intended Market Profile[/i] ranges inside each Twin Tower.
+[*][b]7-6-7-10-7-6-7 Sequence:[/b] Stepwise internal subdivisions across the full Single Range.
+[/list]
 
 [quote]
 [b]Tip (Decimate ÷10):[/b] Full circuit breaker bands are wide on normal days. Turning on [i]Decimate CB (÷10)[/i] divides the active percentage by 10 (for example, 3.5% → 0.35% or 7.0% → 0.70%) to create practical intraday ranges, just as described in [i]Twin Tower Trade Plan[/i].
