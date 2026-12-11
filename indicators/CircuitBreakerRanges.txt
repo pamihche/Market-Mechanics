@@ -9,11 +9,27 @@ Every trading day, exchanges set upper and lower [b]Circuit Breaker[/b] price li
 
 Rather than anchoring levels to midnight open or an arbitrary candle close, the [i]Twin Tower[/i] method builds each day's map in three simple steps:
 
-[list=1]
-[*][b]Anchor to the Official Daily Settlement (EQ):[/b] Exchanges calculate daily price limits from each market's official afternoon Settlement (Fixing) price—all tracked automatically in New York time ([i]America/New_York[/i]): [b]16:00 ET[/b] for Indices, Equities, and Crypto, [b]15:00 ET[/b] for FX, [b]14:30 ET[/b] for Energy, and [b]13:30 ET[/b] for Metals. As soon as the afternoon fix completes, the previous day's levels end and the new session's levels begin. On US early-close holidays (when no afternoon fix occurs), the indicator carries forward the prior full day's Settlement price.
-[*][b]Set the Outer Circuit Breaker Width (±CB):[/b] The script automatically detects the chart's asset class and applies its exchange limit—[b]7.0%[/b] Full / [b]3.5%[/b] Half on US & EU Indices and Stocks, [b]8.0%[/b] / [b]4.0%[/b] on Japanese Indices, [b]10.0%[/b] / [b]5.0%[/b] on Metals, Energy, and Crypto, and [b]4.0%[/b] / [b]2.0%[/b] on FX.
-[*][b]Divide the Range Using the 7 / 13 / 20 Ratio:[/b] Using CME's three circuit breaker numbers ([b]7%[/b], [b]13%[/b], and [b]20%[/b]), the space between Settlement (EQ) and the outer Circuit Breakers (±CB) is split into repeatable intraday reaction levels, midpoints ([b]CE[/b]), and consolidation zones ([b]IMP[/b]).
+[b]1. Anchor to the Official Daily Settlement (EQ)[/b]
+Exchanges calculate daily price limits from each market's official afternoon Settlement (Fixing) price, tracked automatically in New York time ([i]America/New_York[/i]):
+[list]
+[*][b]16:00 ET:[/b] Indices, Stocks, and Crypto
+[*][b]15:00 ET:[/b] Forex (FX)
+[*][b]14:30 ET:[/b] Energy
+[*][b]13:30 ET:[/b] Metals
 [/list]
+As soon as the afternoon fix completes, the previous day's levels end and the new session's levels begin. On US early-close holidays (when no afternoon fix occurs), the indicator carries forward the prior full day's Settlement price ("Time Distortion").
+
+[b]2. Set the Outer Circuit Breaker Width (±CB)[/b]
+The script automatically detects the chart's asset class and applies its exchange limit:
+[list]
+[*][b]US & EU Indices and Stocks:[/b] [b]7.0%[/b] Full  |  [b]3.5%[/b] Half
+[*][b]Japanese Indices:[/b] [b]8.0%[/b] Full  |  [b]4.0%[/b] Half
+[*][b]Metals, Energy, and Crypto:[/b] [b]10.0%[/b] Full  |  [b]5.0%[/b] Half
+[*][b]Forex (FX):[/b] [b]4.0%[/b] Full  |  [b]2.0%[/b] Half
+[/list]
+
+[b]3. Divide the Range Using the 7 / 13 / 20 Sequence[/b]
+Using CME's three circuit breaker numbers ([b]7%[/b], [b]13%[/b], and [b]20%[/b]), the space between Settlement (EQ) and the outer Circuit Breakers (±CB) is split into the [b]7-6-7-10-7-6-7[/b] sequence, Consequent Encroachment midpoints ([b]CE[/b]), and [b]IMP[/b] ([i]Intended Market Profile[/i]) nodes ([b]IMP 10[/b], [b]IMP 24[/b], and [b]IMP 36[/b]).
 
 [quote]
 [b]Tip — Tighter Intraday Ranges (Decimate ÷10):[/b] Full circuit breaker bands are wide on normal days. Turning on [i]Decimate CB (÷10)[/i] divides the active percentage by 10 (for example, 3.5% → 0.35% or 7.0% → 0.70%) to create practical intraday ranges, just as described in [i]Twin Tower Trade Plan[/i].
@@ -28,7 +44,7 @@ Stacks two mirror-image 0%–100% ranges ("Twin Towers")—an Upper Tower from E
 [*][b]Settlement (EQ):[/b] Central 0% anchor between both towers.
 [*][b]Outer CB (±100%):[/b] Top of the Upper Tower (+CB) and bottom of the Lower Tower (-CB).
 [*][b]Midpoints (CE 50%):[/b] Halfway mark of each tower.
-[*][b]IMP 36 / 24 / 10 Zones:[/b] The book's three concentric internal bands inside each tower at ±14% (IMP36), ±26% (IMP24), ±40% (IMP10), ±60% (IMP10), ±74% (IMP24), and ±86% (IMP36), with the central 40%–60% [b]IMP 10[/b] zone shaded.
+[*][b]IMP 36 / 24 / 10 Nodes:[/b] The book's three concentric [i]Intended Market Profile[/i] ranges inside each tower at ±14% (IMP36 / CBDR), ±26% (IMP24 / AR), ±40% (IMP10 / FLOUT), ±60% (IMP10), ±74% (IMP24), and ±86% (IMP36), with the central 40%–60% [b]IMP 10[/b] band shaded.
 [/list]
 
 [b]2. Single Range (7-6-7)[/b]
