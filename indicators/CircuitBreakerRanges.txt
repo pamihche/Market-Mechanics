@@ -72,13 +72,11 @@ Plots the exchange's raw regulatory circuit breaker tiers:
 [*][b]Settlement (EQ):[/b] [i]Auto[/i] uses official daily settlements automatically; [i]Custom[/i] lets you type a manual Settlement price for the current session without altering past sessions.
 [*][b]Hold Prior Settlement on Early-Close Holidays:[/b] Keeps the prior full day's Settlement price on US early-close holidays.
 [*][b]Sessions to Display & Level Styles:[/b] Display from 1 to 20 daily sessions, customize colors and line styles for every level group, and optionally hide inner levels on older sessions.
-[*][b]Labels & Info Table:[/b] Toggle right-edge price labels and a compact summary table ([i]Light[/i] or [i]Dark[/i] theme) showing the detected asset class, active Settlement price, range size (% and points), CME session window, and live breach status.
+[*][b]Show Right-Edge Labels:[/b] Displays level tags and exact prices on the active session with configurable bar offset.
+[*][b]Show Info Table:[/b] Displays an on-chart summary table with selectable placement ([i]Bottom Right[/i], [i]Top Right[/i], [i]Top Left[/i], or [i]Bottom Left[/i]) and [i]Light[/i] / [i]Dark[/i] themes, showing the detected asset class, active [b]Settlement[/b] price, [b]Active Range[/b] (% and points), current [b]Session Rule[/b] window, and live [b]CB Status[/b] ([i]Inside ±CB[/i], [i]Upper +CB Breached[/i], [i]Lower -CB Breached[/i], or [i]Both ±CB Breached[/i]).
 [/list]
 
 
 █ [b]TIPS FOR BEST RESULTS[/b]
 
-[list]
-[*][b]Chart Settings for Futures:[/b] Use continuous contracts (such as $CME_MINI:NQ1! or $CME_MINI:ES1!) with Extended Trading Hours ([b]ETH[/b]) enabled so afternoon settlement rollovers appear on the chart.
-[*][b]Timeframes & Bar Replay:[/b] Works across sub-minute, intraday, and daily charts, and supports TradingView [b]Bar Replay[/b] smoothly across daily settlement rollovers.
-[/list]
+For futures charts, use continuous contracts (such as $CME_MINI:NQ1! or $CME_MINI:ES1!) with Extended Trading Hours ([b]ETH[/b]) enabled so afternoon settlement rollovers appear on the chart.
