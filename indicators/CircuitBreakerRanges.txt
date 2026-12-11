@@ -1,8 +1,8 @@
 █ [b]OVERVIEW[/b]
 
-[b]Circuit Breaker Ranges[/b] is an automated implementation of the framework presented in the book [i]Twin Tower Trade Plan[/i] by [b]Hopiplaka[/b].
+[b]Circuit Breaker Ranges[/b] is an advanced automated implementation of the framework presented in the book [i]Twin Tower Trade Plan[/i] by [b]Hopiplaka[/b].
 
-Every trading day, exchanges set upper and lower [b]Circuit Breaker[/b] price limits measured from the day's official [b]Settlement (EQ)[/b] price. This indicator automatically finds that daily Settlement price, plots the upper and lower circuit breaker boundaries around it, and divides the range into clean intraday levels across futures ($CME_MINI:NQ1!, $CME_MINI:ES1!, $COMEX:GC1!, $NYMEX:CL1!, $CME:6E1!, $CME:BTC1!), indices, forex, crypto, and stocks ($AMEX:SPY).
+Every trading day, exchanges set upper and lower [b]Circuit Breaker[/b] price limits measured from the day's official [b]Settlement (EQ)[/b] price. This indicator automatically finds that daily Settlement price, plots the upper and lower Circuit Breaker boundaries around it, and divides the range into clean intraday levels across Futures, Indices, Forex, Crypto, and Stocks.
 
 
 █ [b]HOW IT WORKS[/b]
