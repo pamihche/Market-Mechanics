@@ -2293,3 +2293,171 @@ export method synchronizeDrawings(GoldbachEngine this, bool isEnabled = true) =>
             this.synchronizeLookback9nDrawings(rightEdgeTimestamp)
             this.synchronizeSummaryTable(currentRange)
     true
+
+
+//====================================================================
+// COMPLETE FUNCTIONAL SPECIFICATION OF GOLDBACHLIBRARY
+//====================================================================
+//
+// 1. DEPENDENCIES, CONVENTIONS & EXECUTION LIFECYCLE
+//    - Imports:
+//        * MihChe/HelperLibrary/1    (composite integer keys)
+//        * MihChe/AssetLibrary/2     (AssetProfile auto-detection, GoldbachPriceScale, and Daily Settlement tracking)
+//        * MihChe/TimeFrameLibrary/1 (America/New_York timezone constant & UTC week-number helper)
+//        * MihChe/CandleLibrary/1    (confirmed candle OHLC, wick/body helpers, session-first/last flags)
+//        * MihChe/SwingLibrary/1     (3-bar swing pivot registration, sweep & body-break tracking)
+//    - Timezone Standard:
+//        * Uses "America/New_York" (ET) exclusively for all intraday time cycles (Settlement, AMD, and GBT).
+//        * Uses "UTC" trading-day timestamps only for calendar 1D/1W period grouping and 1D 9n date extraction.
+//    - Two-Phase Public Engine API:
+//        * getSettingsInstance()                 -> returns default Settings UDT.
+//        * getEngineInstance(Settings)           -> initializes GoldbachEngine state, static ladders, and lookback cutoffs.
+//        * engine.step(isEnabled)                -> bar-by-bar state update (gated by integer lookback timestamps).
+//        * engine.synchronizeDrawings(isEnabled) -> chart rendering & table update executed strictly on barstate.islast.
+//        * engine.clearAllDrawings()             -> deletes all chart lines, boxes, linefills, labels, and summary table.
+//
+// 2. POWER OF THREE (PO3) PRICE SCALING, AUTO-SELECTION & HIERARCHY
+//    - 12 Powers of Three:
+//        * [3, 9, 27, 81, 243, 729, 2187, 6561, 19683, 59049, 177147, 531441].
+//    - Price Scale Resolution (PriceScaleMode):
+//        * Auto: uses AssetProfile.GoldbachPriceScale (1 for Indices/Metals/Energy/Crypto/Equities,
+//          100 for DXY and JPY FX pairs, 10000 for 4-decimal FX pairs, 1000000 for 6J/J7 futures).
+//        * Manual overrides: 1, 10, 100, 1000, 10000, 1000000.
+//    - Rolling ADR & AWR Trackers:
+//        * Tracks up to 20 completed daily high-low ranges (ADR) and 12 completed weekly high-low ranges (AWR)
+//          across the last 45 calendar days.
+//    - PO3 Dealing Range Size Selection (Po3SizeMode):
+//        * AutoWeekly (default): selects the PO3 power closest in log-space to (AWR * PriceScale)
+//          (falls back to ADR * 2.25 when fewer than 2 weekly ranges are available).
+//        * AutoDaily: selects the PO3 power closest in log-space to (ADR * PriceScale).
+//        * Fixed manual modes: Po3_3 through Po3_531441.
+//    - Partition Shift Modes (PartitionShiftMode):
+//        * None:      EffectivePo3 = BasePo3Number, zero price offset.
+//        * HalfUp:    shifts partition boundaries/center up by +0.5 * RangeSpanInPrice.
+//        * HalfDown:  shifts partition boundaries/center down by -0.5 * RangeSpanInPrice.
+//        * HiddenMid: expands EffectivePo3 to ((BasePo3Number + NextHigherPo3) / 2) (e.g., (243 + 729)/2 = 486).
+//    - Derived 6-Tier PO3 Hierarchy (Po3Hierarchy):
+//        * NextHigherPo3     (PO3+1): next larger power of 3.
+//        * BasePo3Number / EffectivePo3: active partition integer span; RangeSpanInPrice = EffectivePo3 / PriceScale.
+//        * OneStepLowerPo3   (PO3-1): sub-dealing range / outer STDV step.
+//        * TwoStepsLowerPo3  (PO3-2): stop-run / ERD (1/9th of range) / inner STDV step.
+//        * ThreeStepsLowerPo3 (PO3-3): liquidity pool / rejection wick step.
+//        * FourStepsLowerPo3 (PO3-4): micro liquidity pool / micro rejection wick step.
+//
+// 3. DEALING RANGE ANCHORING MODES
+//    - Dynamic Settlement Mode (DealingRangeMode.DynamicSettlement):
+//        * Delegates daily settlement tracking to AssetLib.AssetSettlement (supports official 1D exchange settlement,
+//          RTH close on equities/indices, intraday 30s/60s pre-halt reconstruction, early-close holiday carryover,
+//          and optional CustomSettlementPrice override).
+//        * Centers each session's partition on EquilibriumPrice = (SettlementPrice + shiftOffset),
+//          with LowPrice = (EquilibriumPrice - RangeSpanInPrice / 2) and HighPrice = (EquilibriumPrice + RangeSpanInPrice / 2).
+//        * Renders up to SessionsToShow recent settlement sessions (historical sessions show only 0%, 50% EQ, and 100%
+//          unless ShowHistoricalInnerLevels is enabled).
+//    - Fixed Base-0 Mode (DealingRangeMode.FixedBase0):
+//        * Anchors partitions mathematically from 0 around current close:
+//          scaledLow = floor((floor(close * PriceScale) - scaledShift) / EffectivePo3) * EffectivePo3 + scaledShift,
+//          LowPrice = scaledLow / PriceScale, HighPrice = (scaledLow + EffectivePo3) / PriceScale.
+//
+// 4. GOLDBACH PRICE PARTITIONS & OPTIONAL LEVEL OVERLAYS
+//    - Core 15 Goldbach Levels (7 symmetric prime-pair complements + 50% Equilibrium):
+//        * 0% HL   (Range Low)           | 100% HL (Range High)
+//        * 3% RB   (Rejection Block)     | 97% RB  (Rejection Block)
+//        * 11% OB  (Order Block)         | 89% OB  (Order Block)
+//        * 17% FVG (Fair Value Gap)      | 83% FVG (Fair Value Gap)
+//        * 29% LV  (Liquidity Void)      | 71% LV  (Liquidity Void)
+//        * 41% BR  (Breaker)             | 59% BR  (Breaker)
+//        * 47% MB  (Mitigation Block)    | 53% MB  (Mitigation Block)
+//        * 50% EQ  (Equilibrium Center)
+//    - Two-Algorithm Filter (AlgoFilterMode):
+//        * AllCore: displays all 15 Core levels.
+//        * Algo1 (MMxM):     omits 47% MB & 53% MB; keeps 0/100 HL + inner levels.
+//        * Algo2 (Trending): omits 0% HL & 100% HL as inner targets (boundaries still frame the range); keeps 47/53 MB.
+//    - Non-Goldbach Semi-Prime Splitters (ShowNonGoldbachLevels):
+//        * 23% NGB, 35% NGB, 65% NGB, 77% NGB (subdivide the four 12% liquidity voids 17..29, 29..41, 59..71, 71..83).
+//    - External Range Delimiters (ShowErdLevels):
+//        * -11.11% ERD (LowPrice - RangeSpan / 9) and +111.11% ERD (HighPrice + RangeSpan / 9), representing one PO3-2
+//          stop-run extension beyond the 0% / 100% range boundaries.
+//    - Consequent Encroachment / Mean Threshold Midpoints (ShowConsequentEncroachmentLevels):
+//        * Computes midpoints between adjacent active ladder ratios (Core-only or Core + Non-GB), skipping (47% + 53%)/2 = 50%.
+//    - Inverse Goldbach Levels (ShowInverseLevels):
+//        * 14% INV, 32% INV, 38% INV, 56% INV, 74% INV, 79% INV, 92% INV, 95% INV, 98% INV
+//          (suppresses 14% INV when CE midpoints are also enabled to prevent duplicate 14% lines).
+//    - Dynamic Settlement STDV PO3 Steps (ShowStandardDeviationLevels):
+//        * Plots EquilibriumPrice ± TwoStepsLowerPo3 and EquilibriumPrice ± OneStepLowerPo3 in Dynamic Settlement mode.
+//    - Order Block Zone Shading (ShowZoneShading):
+//        * Shades the Discount Order Block band (3% RB .. 11% OB) and Premium Order Block band (89% OB .. 97% RB).
+//    - Nested Fractal Goldbach Dealing Range (ShowFractalDealingRange):
+//        * Locates the active adjacent ratio bracket [lowerBound .. upperBound] containing current close and subdivides
+//          that micro-bracket into nested f3% .. f97% Core Goldbach levels over the recent 35 bars.
+//
+// 5. MICROSTRUCTURE PATTERNS (CONFIRMED BARS WITHIN MICROSTRUCTURE LOOKBACK)
+//    - 3-Bar Confirmed Swing Pivots:
+//        * Updates existing SwingsHolder sweep (IsSwept) and body-break (IsBroken) states on each confirmed bar BEFORE
+//          registering newly completed 3-bar SwingHigh (candle1.High < candle2.High > candle3.High) and
+//          SwingLow (candle1.Low > candle2.Low < candle3.Low) pivots.
+//    - HIPPO & Reversed HIPPO (R-HIPPO) Hidden Order Blocks (ShowHippos):
+//        * Detects 4-candle consecutive-FVG overlap (candle0..candle3) in the same direction with no intraday session break:
+//            - Bullish HIPPO: (candle0.High < candle2.Low) and (candle1.High < candle3.Low);
+//              box spans [min(candle1.High, candle2.Low) .. max(candle1.High, candle2.Low)], guard = candle0.High.
+//            - Bearish HIPPO: (candle0.Low > candle2.High) and (candle1.Low > candle3.High);
+//              box spans [min(candle1.Low, candle2.High) .. max(candle1.Low, candle2.High)], guard = candle0.Low.
+//        * Plots the Sensitive Midpoint dotted line at (candle1.Close + candle2.Open) / 2 and tags level confluence
+//          ([NGB], [GB], or [CE]) when the zone overlaps an active partition level.
+//        * Lifecycle:
+//            - Active HIPPO transitions to R-HIPPO (IsReversed = true, polarity inverted, initial segment dimmed and
+//              dashed reversed segment extended forward) when a confirmed candle closes beyond the outer guard/edge.
+//            - R-HIPPO is invalidated and removed when a subsequent confirmed candle closes back across the opposite edge.
+//        * Optional 14-period RMA ATR Distance Filter (UseHippoAtrDistanceFilter):
+//            - Extends HIPPO zones within (ATR * HippoAtrMultiplier) of current close to rightEdgeTimestamp and retracts
+//              distant zones to 8 bars past their anchor/reversal timestamp.
+//    - Untaken PO3 Liquidity Rays (ShowPo3Liquidity):
+//        * Scans untaken SwingHighs / SwingLows and projects horizontal rays ("PO3 LIQ (n)") for swings resting
+//          FourStepsLowerPo3 (PO3-4) or ThreeStepsLowerPo3 (PO3-3) short of an active Goldbach / Non-GB partition level.
+//    - PO3 Stop-Run Badges (ShowPo3StopRuns):
+//        * Detects swings swept by wick (IsSwept and not IsBroken) on the current confirmed bar where the sweep overshoot
+//          beyond the swing extreme matches a PO3 power (PO3-4 .. PO3-1) within Po3MatchTolerancePercent ("SR n").
+//    - PO3 Rejection Wick Badges (ShowPo3RejectionWicks):
+//        * Detects confirmed upper/lower candle wicks matching a PO3 power (PO3-4 .. PO3-1) within tolerance that also
+//          touch a Goldbach / Non-GB / CE partition level ("Wn").
+//
+// 6. GOLDBACH TIME (GBT), AMD CYCLES & MONTHLY 9N LOOKBACK PARTITIONS
+//    - Goldbach Time (GBT) Swing Pivots (ShowGbtSwings, Intraday <= 1H):
+//        * Evaluates (hour_ET + minute_ET) of confirmed 3-bar swing pivots against:
+//            - Core GBT sums:   {0, 3, 11, 17, 29, 41, 47, 53, 59, 71, 83}
+//            - Non-GB GBT sums: {23, 35, 65, 77} (when IncludeNonGoldbachInGbt is enabled).
+//        * Optional ±1 minute tolerance on <= 5m charts (AllowGbtOneMinuteFlexibility) and optional adjacent swing-bar
+//          fallback checking candle1 / candle3 open times (AllowGbtAdjacentSwingBar).
+//        * Real Grid Confluence ("★ GBT n"): highlighted in RealGridConfluenceColor when a GBT swing extreme simultaneously
+//          aligns with a Core Goldbach (GB) or Non-Goldbach (NGB) price partition.
+//    - Daily & Fractal AMD Cycles (ShowAmdCycles, Intraday <= 4H; Fractal <= 1H):
+//        * Anchors 24-hour New York cycles to CLS Daily (14:00 ET), Globex Open (18:00 ET), Indices Cycle (18:45 ET),
+//          US Settlement (16:00 ET), or Custom (HH:MM ET).
+//        * Subdivides each 24h cycle into four Goldbach time phases and boxes each phase's high-low excursion:
+//            - Accumulation (A):   0.0000 .. 0.3750 (37.5% = 9.0h)
+//            - Manipulation (M):   0.3750 .. 0.6250 (25.0% = 6.0h; middle 1/3 = Sweet Spot, outer 1/3s = Distortion)
+//            - Distribution 1 (D1): 0.6250 .. 0.8125 (18.75% = 4.5h)
+//            - Distribution 2 (D2): 0.8125 .. 1.0000 (18.75% = 4.5h)
+//        * Optional Fractal AMD Vertical Markers (FractalAmdTargetPhase): subdivides Active Phase, Manipulation (M),
+//          or Distribution (D1 + D2) at 0.375 ("fM 0.38"), 0.625 ("fD1 0.62"), and 0.8125 ("fD2 0.81"), guarded to <= 450
+//          future bars ahead of current time.
+//    - Monthly 9n Lookback Partitions (ShowLookbackCycles, 1D Timeframe):
+//        * Starts each monthly partition on UTC calendar day (9 - month) for Jan..Aug (partitions 18, 27, 36, 45, 54,
+//          63, 72, 81) and (18 - month) for Sep..Dec (partitions 99, 108, 117, 126).
+//        * Draws dashed anchor vertical lines, marks GBT 11 dates (day >= 11 - month for Jan..Aug) plus +11d and +17d
+//          trading-day milestones (and tracks +3d internally), and optionally casts forward ±10% of the prior cycle's
+//          anchor open price (ShowCastForwardTenPercent).
+//
+// 7. SUMMARY DASHBOARD TABLE (ShowSummaryTable)
+//    - 2x7 table supporting Light and Dark themes across Top/Bottom Left/Right corners:
+//        * Row 0: "Goldbach Matrix" + detected AssetProfile.ClassName.
+//        * Row 1: Effective PO3 number + Dealing Range mode ("EQ <price>" or "Fixed Base-0").
+//        * Row 2: Derived PO3 Hierarchy ("DR <PO3-1> | SR <PO3-2> | LIQ <PO3-3>").
+//        * Row 3: Active Core Goldbach Zone bracket containing current close (or above/below 0%..100% HL percentage).
+//        * Row 4: Active Vortex Sequence path for Discount (<= EQ) vs Premium (> EQ) under Algo 1 or Algo 2:
+//                 - Algo 1 Discount: 0->11->59->97->83->29 | Algo 1 Premium: 100->89->41->3->17->71
+//                 - Algo 2 Discount: 3->41->17->89->53->71 | Algo 2 Premium: 97->59->83->11->47->29
+//        * Row 5: Active Time Cycle status (current AMD phase + M Sweet Spot/Distortion on intraday; 9n partition + trading
+//                 day count on 1D).
+//        * Row 6: Live GBT Swing Bias scored over the last 5 SwingHighs and last 5 SwingLows (Bullish when swing lows
+//                 land on GBT & swing highs miss GBT; Bearish when swing highs land on GBT & swing lows miss GBT).
+//====================================================================
