@@ -25,7 +25,7 @@ const int MAX_DAILY_SETTLEMENT_CACHE = 60
 
 
 //====================================================================
-// ENUMS
+// ENUMS & ENUM METHODS
 //====================================================================
 
 export enum AssetClass
@@ -43,6 +43,33 @@ export enum AssetClass
 export enum MarketSession
     Regular  = 'Regular (RTH)'
     Extended = 'Extended (ETH)'
+
+
+export method getRegularSessionNewYork(AssetClass this) =>
+    switch this
+        AssetClass.Metals => REGULAR_SESSION_METALS
+        AssetClass.Energy => REGULAR_SESSION_ENERGY
+        AssetClass.Forex  => REGULAR_SESSION_FOREX
+        =>                   REGULAR_SESSION_INDEX
+
+
+export method getSettlementMinuteOfDay(AssetClass this) =>
+    switch this
+        AssetClass.Metals => 810
+        AssetClass.Energy => 870
+        AssetClass.Forex  => 900
+        =>                   960
+
+
+export method getSettlementWindowSeconds(AssetClass this) =>
+    switch this
+        AssetClass.Metals => 60
+        AssetClass.Energy => 60
+        =>                   30
+
+
+export method hasEarlyCloseHolidayRule(AssetClass this) =>
+    ( ( this == AssetClass.UsEquityIndex ) and ( syminfo.type != "index" ) )
 
 
 //====================================================================
@@ -99,22 +126,17 @@ export type SettlementsHolder
 
 
 export type Asset
-    int               Id                       = 0
-    string            InstrumentType           = ""
-    string            SymbolRoot               = ""
-    string            Symbol                   = ""
-    string            Exchange                 = ""
-    AssetClass        Class                    = AssetClass.UsEquityIndex
-    string            ClassName                = "US Equity Index"
-    float             MinTick                  = 0.25
-    float             PriceScale               = 1.0
-    string            RegularSessionNewYork    = "0930-1600:1234567"
-    int               SettlementMinuteOfDay    = 960
-    int               SettlementWindowSeconds  = 30
-    bool              HasEarlyCloseHolidayRule = false
-    MarketSession     PreviousMarketSession    = MarketSession.Extended
-    MarketSession     CurrentMarketSession     = MarketSession.Extended
-    SettlementsHolder Settlements              = na
+    int               Id                    = 0
+    string            InstrumentType        = ""
+    string            SymbolRoot            = ""
+    string            Symbol                = ""
+    string            Exchange              = ""
+    AssetClass        Class                 = AssetClass.UsEquityIndex
+    float             MinTick               = 0.25
+    float             PriceScale            = 1.0
+    MarketSession     PreviousMarketSession = MarketSession.Extended
+    MarketSession     CurrentMarketSession  = MarketSession.Extended
+    SettlementsHolder Settlements           = na
 
 
 //====================================================================
@@ -303,6 +325,32 @@ method getLatestDailySettlementInWindow(SettlementsHolder this, int minCloseTime
     matchedSettlementPrice
 
 
+method resolveSettlementItem(SettlementsHolder this, Settlement settlementItem, bool preferIntradayCutWhenReconstructed, bool isCurrentSettlement, bool isCustomSettlementActive, float roundedCustomSettlement, float previousSettlementPrice, int previousSettlementStartTime, bool previousWasFirstSettlement) =>
+    settlementItem.PreviousPrice := previousSettlementPrice
+
+    if ( isCurrentSettlement and isCustomSettlementActive )
+        settlementItem.Price := roundedCustomSettlement
+    else if ( settlementItem.IsHolidayCarryover and not( na(previousSettlementPrice) ) )
+        settlementItem.Price := previousSettlementPrice
+    else if ( settlementItem.StartedAtSettlementClose )
+        if ( preferIntradayCutWhenReconstructed and not( na(settlementItem.ReconstructedPrice) ) )
+            settlementItem.Price := settlementItem.ReconstructedPrice
+        else
+            float matchedSettlementPrice = this.getLatestDailySettlementInWindow(settlementItem.StartTime, settlementItem.StartTime + FIVE_HOURS_IN_MILLISECONDS)
+            if ( not( na(matchedSettlementPrice) ) )
+                settlementItem.Price := matchedSettlementPrice
+            else if ( not( na(settlementItem.ReconstructedPrice) ) )
+                settlementItem.Price := settlementItem.ReconstructedPrice
+    else
+        int   minCloseTimestamp      = not( previousWasFirstSettlement ) ? ( previousSettlementStartTime + 1 ) : 0
+        float matchedSettlementPrice = this.getLatestDailySettlementInWindow(minCloseTimestamp, settlementItem.StartTime)
+        if ( not( na(matchedSettlementPrice) ) )
+            settlementItem.Price := matchedSettlementPrice
+        else if ( not( na(settlementItem.ReconstructedPrice) ) )
+            settlementItem.Price := settlementItem.ReconstructedPrice
+    true
+
+
 export method getCurrentSettlement(SettlementsHolder this) =>
     this.CurrentSettlement
 
@@ -312,7 +360,7 @@ export method getCurrentSettlementPrice(SettlementsHolder this) =>
 
 
 //====================================================================
-// SINGLE ASSET DETECTION, SESSIONS & SETTLEMENT LIFECYCLE
+// ASSET DETECTION, SESSIONS & SETTLEMENT LIFECYCLE
 //====================================================================
 
 isCurrencyCode(string currencyCode) =>
@@ -351,176 +399,115 @@ isEnergyCfdTicker(string upperTicker) =>
     ( str.contains(upperTicker, "WTI") or str.contains(upperTicker, "OIL") or str.contains(upperTicker, "BRENT") or str.contains(upperTicker, "XTI") or str.contains(upperTicker, "XBR") or str.contains(upperTicker, "NGAS") or str.contains(upperTicker, "NATGAS") )
 
 
-resolvePriceScale(AssetClass assetClass, bool isFuturesContract, string upperRoot, string upperTicker) =>
-    float priceScale = 1.0
-    if ( assetClass == AssetClass.Forex )
-        bool isDollarIndex = ( ( upperRoot == "DX" ) or str.contains(upperTicker, "DXY") )
-        bool isYenFutures  = ( isFuturesContract and ( ( upperRoot == "6J" ) or ( upperRoot == "J7" ) ) )
-        bool isYenPair     = ( not( isYenFutures ) and str.contains(upperTicker, "JPY") )
-        priceScale        := isDollarIndex ? 100.0 : ( isYenFutures ? 1000000.0 : ( isYenPair ? 100.0 : 10000.0 ) )
-    priceScale
-
-
-resolveChartInstrumentMetadata() =>
+resolveChartAssetClass() =>
     string instrumentType    = syminfo.type
     string upperRoot         = str.upper(syminfo.root)
     string upperTicker       = str.upper(syminfo.ticker)
     bool   isFuturesContract = ( ( instrumentType == "futures" ) or ( instrumentType == "future" ) )
 
-    AssetClass assetClass               = AssetClass.UsEquityIndex
-    string     className                = "US Equity Index"
-    string     regularSessionNewYork    = REGULAR_SESSION_INDEX
-    int        settlementMinuteOfDay    = 960
-    int        settlementWindowSeconds  = 30
-    bool       hasEarlyCloseHolidayRule = false
-
+    AssetClass assetClass = AssetClass.Other
     if ( isFuturesContract )
-        [futuresClass, futuresClassName, futuresRegularSession, futuresSettlementMinute, futuresWindowSeconds, futuresHolidayRule] = switch upperRoot
-            "ES"   => [AssetClass.UsEquityIndex, "US Equity Index", REGULAR_SESSION_INDEX,  960, 30, true]
-            "MES"  => [AssetClass.UsEquityIndex, "US Equity Index", REGULAR_SESSION_INDEX,  960, 30, true]
-            "NQ"   => [AssetClass.UsEquityIndex, "US Equity Index", REGULAR_SESSION_INDEX,  960, 30, true]
-            "MNQ"  => [AssetClass.UsEquityIndex, "US Equity Index", REGULAR_SESSION_INDEX,  960, 30, true]
-            "YM"   => [AssetClass.UsEquityIndex, "US Equity Index", REGULAR_SESSION_INDEX,  960, 30, true]
-            "MYM"  => [AssetClass.UsEquityIndex, "US Equity Index", REGULAR_SESSION_INDEX,  960, 30, true]
-            "RTY"  => [AssetClass.UsEquityIndex, "US Equity Index", REGULAR_SESSION_INDEX,  960, 30, true]
-            "M2K"  => [AssetClass.UsEquityIndex, "US Equity Index", REGULAR_SESSION_INDEX,  960, 30, true]
-            "EMD"  => [AssetClass.UsEquityIndex, "US Equity Index", REGULAR_SESSION_INDEX,  960, 30, true]
-            "NIY"  => [AssetClass.JpEquityIndex, "JP Equity Index", REGULAR_SESSION_INDEX,  960, 30, false]
-            "NKD"  => [AssetClass.JpEquityIndex, "JP Equity Index", REGULAR_SESSION_INDEX,  960, 30, false]
-            "MNK"  => [AssetClass.JpEquityIndex, "JP Equity Index", REGULAR_SESSION_INDEX,  960, 30, false]
-            "FDAX" => [AssetClass.EuEquityIndex, "EU Equity Index", REGULAR_SESSION_INDEX,  960, 30, false]
-            "FDXM" => [AssetClass.EuEquityIndex, "EU Equity Index", REGULAR_SESSION_INDEX,  960, 30, false]
-            "FESX" => [AssetClass.EuEquityIndex, "EU Equity Index", REGULAR_SESSION_INDEX,  960, 30, false]
-            "GC"   => [AssetClass.Metals,        "Metals",          REGULAR_SESSION_METALS, 810, 60, false]
-            "MGC"  => [AssetClass.Metals,        "Metals",          REGULAR_SESSION_METALS, 810, 60, false]
-            "QO"   => [AssetClass.Metals,        "Metals",          REGULAR_SESSION_METALS, 810, 60, false]
-            "SI"   => [AssetClass.Metals,        "Metals",          REGULAR_SESSION_METALS, 810, 60, false]
-            "SIL"  => [AssetClass.Metals,        "Metals",          REGULAR_SESSION_METALS, 810, 60, false]
-            "HG"   => [AssetClass.Metals,        "Metals",          REGULAR_SESSION_METALS, 810, 60, false]
-            "MHG"  => [AssetClass.Metals,        "Metals",          REGULAR_SESSION_METALS, 810, 60, false]
-            "PL"   => [AssetClass.Metals,        "Metals",          REGULAR_SESSION_METALS, 810, 60, false]
-            "PA"   => [AssetClass.Metals,        "Metals",          REGULAR_SESSION_METALS, 810, 60, false]
-            "CL"   => [AssetClass.Energy,        "Energy",          REGULAR_SESSION_ENERGY, 870, 60, false]
-            "MCL"  => [AssetClass.Energy,        "Energy",          REGULAR_SESSION_ENERGY, 870, 60, false]
-            "QM"   => [AssetClass.Energy,        "Energy",          REGULAR_SESSION_ENERGY, 870, 60, false]
-            "RB"   => [AssetClass.Energy,        "Energy",          REGULAR_SESSION_ENERGY, 870, 60, false]
-            "MRB"  => [AssetClass.Energy,        "Energy",          REGULAR_SESSION_ENERGY, 870, 60, false]
-            "HO"   => [AssetClass.Energy,        "Energy",          REGULAR_SESSION_ENERGY, 870, 60, false]
-            "MHO"  => [AssetClass.Energy,        "Energy",          REGULAR_SESSION_ENERGY, 870, 60, false]
-            "NG"   => [AssetClass.Energy,        "Energy",          REGULAR_SESSION_ENERGY, 870, 60, false]
-            "MNG"  => [AssetClass.Energy,        "Energy",          REGULAR_SESSION_ENERGY, 870, 60, false]
-            "BZ"   => [AssetClass.Energy,        "Energy",          REGULAR_SESSION_ENERGY, 870, 60, false]
-            "6E"   => [AssetClass.Forex,         "FX Futures",      REGULAR_SESSION_FOREX,  900, 30, false]
-            "M6E"  => [AssetClass.Forex,         "FX Futures",      REGULAR_SESSION_FOREX,  900, 30, false]
-            "6B"   => [AssetClass.Forex,         "FX Futures",      REGULAR_SESSION_FOREX,  900, 30, false]
-            "M6B"  => [AssetClass.Forex,         "FX Futures",      REGULAR_SESSION_FOREX,  900, 30, false]
-            "6J"   => [AssetClass.Forex,         "FX Futures",      REGULAR_SESSION_FOREX,  900, 30, false]
-            "J7"   => [AssetClass.Forex,         "FX Futures",      REGULAR_SESSION_FOREX,  900, 30, false]
-            "6A"   => [AssetClass.Forex,         "FX Futures",      REGULAR_SESSION_FOREX,  900, 30, false]
-            "M6A"  => [AssetClass.Forex,         "FX Futures",      REGULAR_SESSION_FOREX,  900, 30, false]
-            "6C"   => [AssetClass.Forex,         "FX Futures",      REGULAR_SESSION_FOREX,  900, 30, false]
-            "6S"   => [AssetClass.Forex,         "FX Futures",      REGULAR_SESSION_FOREX,  900, 30, false]
-            "6N"   => [AssetClass.Forex,         "FX Futures",      REGULAR_SESSION_FOREX,  900, 30, false]
-            "DX"   => [AssetClass.Forex,         "FX Futures",      REGULAR_SESSION_FOREX,  900, 30, false]
-            "BTC"  => [AssetClass.Crypto,        "Crypto Futures",  REGULAR_SESSION_INDEX,  960, 30, false]
-            "MBT"  => [AssetClass.Crypto,        "Crypto Futures",  REGULAR_SESSION_INDEX,  960, 30, false]
-            "ETH"  => [AssetClass.Crypto,        "Crypto Futures",  REGULAR_SESSION_INDEX,  960, 30, false]
-            "MET"  => [AssetClass.Crypto,        "Crypto Futures",  REGULAR_SESSION_INDEX,  960, 30, false]
-            "SOL"  => [AssetClass.Crypto,        "Crypto Futures",  REGULAR_SESSION_INDEX,  960, 30, false]
-            "MSL"  => [AssetClass.Crypto,        "Crypto Futures",  REGULAR_SESSION_INDEX,  960, 30, false]
-            =>        [AssetClass.UsEquityIndex, "Futures",         REGULAR_SESSION_INDEX,  960, 30, true]
-
-        assetClass               := futuresClass
-        className                := futuresClassName
-        regularSessionNewYork    := futuresRegularSession
-        settlementMinuteOfDay    := futuresSettlementMinute
-        settlementWindowSeconds  := futuresWindowSeconds
-        hasEarlyCloseHolidayRule := futuresHolidayRule
+        assetClass := switch upperRoot
+            "ES"   => AssetClass.UsEquityIndex
+            "MES"  => AssetClass.UsEquityIndex
+            "NQ"   => AssetClass.UsEquityIndex
+            "MNQ"  => AssetClass.UsEquityIndex
+            "YM"   => AssetClass.UsEquityIndex
+            "MYM"  => AssetClass.UsEquityIndex
+            "RTY"  => AssetClass.UsEquityIndex
+            "M2K"  => AssetClass.UsEquityIndex
+            "EMD"  => AssetClass.UsEquityIndex
+            "NIY"  => AssetClass.JpEquityIndex
+            "NKD"  => AssetClass.JpEquityIndex
+            "MNK"  => AssetClass.JpEquityIndex
+            "FDAX" => AssetClass.EuEquityIndex
+            "FDXM" => AssetClass.EuEquityIndex
+            "FESX" => AssetClass.EuEquityIndex
+            "GC"   => AssetClass.Metals
+            "MGC"  => AssetClass.Metals
+            "QO"   => AssetClass.Metals
+            "SI"   => AssetClass.Metals
+            "SIL"  => AssetClass.Metals
+            "HG"   => AssetClass.Metals
+            "MHG"  => AssetClass.Metals
+            "PL"   => AssetClass.Metals
+            "PA"   => AssetClass.Metals
+            "CL"   => AssetClass.Energy
+            "MCL"  => AssetClass.Energy
+            "QM"   => AssetClass.Energy
+            "RB"   => AssetClass.Energy
+            "MRB"  => AssetClass.Energy
+            "HO"   => AssetClass.Energy
+            "MHO"  => AssetClass.Energy
+            "NG"   => AssetClass.Energy
+            "MNG"  => AssetClass.Energy
+            "BZ"   => AssetClass.Energy
+            "6E"   => AssetClass.Forex
+            "M6E"  => AssetClass.Forex
+            "6B"   => AssetClass.Forex
+            "M6B"  => AssetClass.Forex
+            "6J"   => AssetClass.Forex
+            "J7"   => AssetClass.Forex
+            "6A"   => AssetClass.Forex
+            "M6A"  => AssetClass.Forex
+            "6C"   => AssetClass.Forex
+            "6S"   => AssetClass.Forex
+            "6N"   => AssetClass.Forex
+            "DX"   => AssetClass.Forex
+            "BTC"  => AssetClass.Crypto
+            "MBT"  => AssetClass.Crypto
+            "ETH"  => AssetClass.Crypto
+            "MET"  => AssetClass.Crypto
+            "SOL"  => AssetClass.Crypto
+            "MSL"  => AssetClass.Crypto
+            =>        AssetClass.UsEquityIndex
     else if ( instrumentType == "forex" )
-        assetClass              := AssetClass.Forex
-        className               := "Spot FX"
-        regularSessionNewYork   := REGULAR_SESSION_FOREX
-        settlementMinuteOfDay   := 900
-        settlementWindowSeconds := 30
+        assetClass := AssetClass.Forex
     else if ( instrumentType == "crypto" )
-        assetClass              := AssetClass.Crypto
-        className               := "Crypto"
-        regularSessionNewYork   := REGULAR_SESSION_INDEX
-        settlementMinuteOfDay   := 960
-        settlementWindowSeconds := 30
+        assetClass := AssetClass.Crypto
     else if ( instrumentType == "index" )
-        if ( isJapanIndexTicker(upperTicker) )
-            assetClass := AssetClass.JpEquityIndex
-            className  := "JP Index"
-        else if ( str.contains(upperTicker, "DXY") )
-            assetClass            := AssetClass.Forex
-            className             := "FX Index"
-            regularSessionNewYork := REGULAR_SESSION_FOREX
-            settlementMinuteOfDay := 900
-        else
-            assetClass := AssetClass.UsEquityIndex
-            className  := "Equity Index"
+        assetClass := isJapanIndexTicker(upperTicker) ? AssetClass.JpEquityIndex : ( str.contains(upperTicker, "DXY") ? AssetClass.Forex : AssetClass.UsEquityIndex )
     else if ( instrumentType == "cfd" )
-        if ( isMetalsCfdTicker(upperTicker) )
-            assetClass              := AssetClass.Metals
-            className               := "Metals CFD"
-            regularSessionNewYork   := REGULAR_SESSION_METALS
-            settlementMinuteOfDay   := 810
-            settlementWindowSeconds := 60
-        else if ( isEnergyCfdTicker(upperTicker) )
-            assetClass              := AssetClass.Energy
-            className               := "Energy CFD"
-            regularSessionNewYork   := REGULAR_SESSION_ENERGY
-            settlementMinuteOfDay   := 870
-            settlementWindowSeconds := 60
-        else if ( isJapanIndexTicker(upperTicker) )
-            assetClass := AssetClass.JpEquityIndex
-            className  := "JP Index CFD"
-        else if ( isSixCharForexTicker(upperTicker) )
-            assetClass            := AssetClass.Forex
-            className             := "FX CFD"
-            regularSessionNewYork := REGULAR_SESSION_FOREX
-            settlementMinuteOfDay := 900
-        else
-            assetClass               := AssetClass.UsEquityIndex
-            className                := "Index CFD"
-            hasEarlyCloseHolidayRule := true
+        assetClass := isMetalsCfdTicker(upperTicker) ? AssetClass.Metals : ( isEnergyCfdTicker(upperTicker) ? AssetClass.Energy : ( isJapanIndexTicker(upperTicker) ? AssetClass.JpEquityIndex : ( isSixCharForexTicker(upperTicker) ? AssetClass.Forex : AssetClass.UsEquityIndex ) ) )
     else if ( ( instrumentType == "stock" ) or ( instrumentType == "fund" ) or ( instrumentType == "dr" ) )
         assetClass := AssetClass.Equity
-        className  := "US Equity / ETF"
-    else
-        assetClass := AssetClass.Other
-        className  := "Instrument"
+    assetClass
 
-    [instrumentType, upperRoot, upperTicker, isFuturesContract, assetClass, className, regularSessionNewYork, settlementMinuteOfDay, settlementWindowSeconds, hasEarlyCloseHolidayRule]
+
+resolvePriceScale(AssetClass assetClass) =>
+    float priceScale = 1.0
+    if ( assetClass == AssetClass.Forex )
+        string upperRoot     = str.upper(syminfo.root)
+        string upperTicker   = str.upper(syminfo.ticker)
+        bool   isFutures     = ( ( syminfo.type == "futures" ) or ( syminfo.type == "future" ) )
+        bool   isDollarIndex = ( ( upperRoot == "DX" ) or str.contains(upperTicker, "DXY") )
+        bool   isYenFutures  = ( isFutures and ( ( upperRoot == "6J" ) or ( upperRoot == "J7" ) ) )
+        bool   isYenPair     = ( not( isYenFutures ) and str.contains(upperTicker, "JPY") )
+        priceScale          := isDollarIndex ? 100.0 : ( isYenFutures ? 1000000.0 : ( isYenPair ? 100.0 : 10000.0 ) )
+    priceScale
 
 
 export getAssetInstance(int assetId = 0, int maxSettlements = 5) =>
-    [instrumentType, upperRoot, upperTicker, isFuturesContract, assetClass, className, regularSessionNewYork, settlementMinuteOfDay, settlementWindowSeconds, hasEarlyCloseHolidayRule] = resolveChartInstrumentMetadata()
-
-    float priceScale            = resolvePriceScale(assetClass, isFuturesContract, upperRoot, upperTicker)
-    int   clampedMaxSettlements = math.max(1, maxSettlements)
-
+    AssetClass assetClass = resolveChartAssetClass()
     Asset.new(
-        Id                       = assetId,
-        InstrumentType           = instrumentType,
-        SymbolRoot               = syminfo.root,
-        Symbol                   = syminfo.ticker,
-        Exchange                 = syminfo.prefix,
-        Class                    = assetClass,
-        ClassName                = className,
-        MinTick                  = syminfo.mintick,
-        PriceScale               = priceScale,
-        RegularSessionNewYork    = regularSessionNewYork,
-        SettlementMinuteOfDay    = settlementMinuteOfDay,
-        SettlementWindowSeconds  = settlementWindowSeconds,
-        HasEarlyCloseHolidayRule = hasEarlyCloseHolidayRule,
-        Settlements              = getSettlementsHolderInstance(clampedMaxSettlements)
+        Id             = assetId,
+        InstrumentType = syminfo.type,
+        SymbolRoot     = syminfo.root,
+        Symbol         = syminfo.ticker,
+        Exchange       = syminfo.prefix,
+        Class          = assetClass,
+        MinTick        = syminfo.mintick,
+        PriceScale     = resolvePriceScale(assetClass),
+        Settlements    = getSettlementsHolderInstance(maxSettlements)
     )
 
 
+export method getClassName(Asset this) =>
+    str.tostring(this.Class)
+
+
 export method isRegularSessionBar(Asset this) =>
-    not( na(time(timeframe.period, this.RegularSessionNewYork, TIMEZONE_NEW_YORK)) )
+    not( na(time(timeframe.period, this.Class.getRegularSessionNewYork(), TIMEZONE_NEW_YORK)) )
 
 
 export method getCurrentMarketSession(Asset this) =>
@@ -545,12 +532,9 @@ isBarInCurrentTradingDayInternal() =>
 
 
 getOneMinuteSettlementInternal() =>
-    var int  settlementMinute   = 0
-    var bool uses30SecondWindow = true
-    if ( barstate.isfirst )
-        [_, _, _, _, _, _, _, resolvedMinute, resolvedWindowSeconds, _] = resolveChartInstrumentMetadata()
-        settlementMinute   := resolvedMinute
-        uses30SecondWindow := ( resolvedWindowSeconds <= 30 )
+    var AssetClass chartAssetClass    = resolveChartAssetClass()
+    var int        settlementMinute   = chartAssetClass.getSettlementMinuteOfDay()
+    var bool       uses30SecondWindow = ( chartAssetClass.getSettlementWindowSeconds() <= 30 )
 
     float reconstructedPrice = na
     for barOffset = 0 to 62
@@ -564,44 +548,22 @@ getOneMinuteSettlementInternal() =>
     reconstructedPrice
 
 
-method resolveSettlementItem(SettlementsHolder this, Settlement settlementItem, bool preferIntradayCutWhenReconstructed, bool isCurrentSettlement, bool isCustomSettlementActive, float roundedCustomSettlement, float previousSettlementPrice, int previousSettlementStartTime, bool previousWasFirstSettlement) =>
-    settlementItem.PreviousPrice := previousSettlementPrice
-
-    if ( isCurrentSettlement and isCustomSettlementActive )
-        settlementItem.Price := roundedCustomSettlement
-    else if ( settlementItem.IsHolidayCarryover and not( na(previousSettlementPrice) ) )
-        settlementItem.Price := previousSettlementPrice
-    else if ( settlementItem.StartedAtSettlementClose )
-        if ( preferIntradayCutWhenReconstructed and not( na(settlementItem.ReconstructedPrice) ) )
-            settlementItem.Price := settlementItem.ReconstructedPrice
-        else
-            float matchedSettlementPrice = this.getLatestDailySettlementInWindow(settlementItem.StartTime, settlementItem.StartTime + FIVE_HOURS_IN_MILLISECONDS)
-            if ( not( na(matchedSettlementPrice) ) )
-                settlementItem.Price := matchedSettlementPrice
-            else if ( not( na(settlementItem.ReconstructedPrice) ) )
-                settlementItem.Price := settlementItem.ReconstructedPrice
-    else
-        int   minCloseTimestamp      = not( previousWasFirstSettlement ) ? ( previousSettlementStartTime + 1 ) : 0
-        float matchedSettlementPrice = this.getLatestDailySettlementInWindow(minCloseTimestamp, settlementItem.StartTime)
-        if ( not( na(matchedSettlementPrice) ) )
-            settlementItem.Price := matchedSettlementPrice
-        else if ( not( na(settlementItem.ReconstructedPrice) ) )
-            settlementItem.Price := settlementItem.ReconstructedPrice
-    true
-
-
 export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement = false, float customSettlementPrice = na, bool holdSettlementAfterEarlyClose = true) =>
-    bool   usesExchangeSettlement          = ( ( syminfo.type == "futures" ) or ( syminfo.type == "future" ) )
-    bool   usesRegularSessionClose         = ( ( syminfo.type == "stock" ) or ( syminfo.type == "fund" ) or ( syminfo.type == "dr" ) or ( syminfo.type == "index" ) )
-    bool   preferIntradayCut               = ( not( usesExchangeSettlement ) and not( usesRegularSessionClose ) )
-    string dailySettlementTickerId         = usesExchangeSettlement ? ticker.modify(syminfo.tickerid, settlement_as_close = settlement_as_close.on) : ( usesRegularSessionClose ? ticker.modify(syminfo.tickerid, session = session.regular) : syminfo.tickerid )
-    var int  rawTimeFrameInSeconds         = timeframe.in_seconds()
-    var int  timeFrameInSeconds            = nz(rawTimeFrameInSeconds, 86400)
-    var int  maxRolloverTimeFrameSeconds   = ( ( this.SettlementMinuteOfDay % 60 ) == 0 ) ? 3600 : 1800
-    var bool canDetectRollover             = ( timeframe.isintraday and not( na(rawTimeFrameInSeconds) ) and ( rawTimeFrameInSeconds <= maxRolloverTimeFrameSeconds ) )
-    var bool isOneMinuteOrLower            = ( canDetectRollover and ( rawTimeFrameInSeconds > 0 ) and ( rawTimeFrameInSeconds <= 60 ) )
-    var int  calendarDaysLookback          = math.max(10, ( math.max(1, this.Settlements.MaxSize - 2) * 2 ) + 5)
-    var int  previousTradingDayTimestamp   = 0
+    bool   usesExchangeSettlement        = ( ( syminfo.type == "futures" ) or ( syminfo.type == "future" ) )
+    bool   usesRegularSessionClose       = ( ( syminfo.type == "stock" ) or ( syminfo.type == "fund" ) or ( syminfo.type == "dr" ) or ( syminfo.type == "index" ) )
+    bool   preferIntradayCut             = ( not( usesExchangeSettlement ) and not( usesRegularSessionClose ) )
+    string dailySettlementTickerId       = usesExchangeSettlement ? ticker.modify(syminfo.tickerid, settlement_as_close = settlement_as_close.on) : ( usesRegularSessionClose ? ticker.modify(syminfo.tickerid, session = session.regular) : syminfo.tickerid )
+    var string regularSessionNewYork     = this.Class.getRegularSessionNewYork()
+    var int    settlementMinuteOfDay     = this.Class.getSettlementMinuteOfDay()
+    var bool   uses30SecondWindow        = ( this.Class.getSettlementWindowSeconds() <= 30 )
+    var bool   hasEarlyCloseHolidayRule  = this.Class.hasEarlyCloseHolidayRule()
+    var int    rawTimeFrameInSeconds     = timeframe.in_seconds()
+    var int    timeFrameInSeconds        = nz(rawTimeFrameInSeconds, 86400)
+    var int    maxRolloverSeconds        = ( ( settlementMinuteOfDay % 60 ) == 0 ) ? 3600 : 1800
+    var bool   canDetectRollover         = ( timeframe.isintraday and not( na(rawTimeFrameInSeconds) ) and ( rawTimeFrameInSeconds <= maxRolloverSeconds ) )
+    var bool   isOneMinuteOrLower        = ( canDetectRollover and ( rawTimeFrameInSeconds > 0 ) and ( rawTimeFrameInSeconds <= 60 ) )
+    var int    calendarDaysLookback      = math.max(10, ( math.max(1, this.Settlements.MaxSize - 2) * 2 ) + 5)
+    var int    previousTradingDayTimestamp = 0
 
     varip int   lastReconstructedOneMinuteTimestamp = -1
     varip float cachedOneMinuteSettlementPrice      = na
@@ -612,7 +574,7 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
     bool isBarInCurrentTradingDay   = isInLookbackWindow ? isBarInCurrentTradingDayInternal() : false
     bool isNewTradingDay            = ( ( previousTradingDayTimestamp > 0 ) and ( currentTradingDayTimestamp != previousTradingDayTimestamp ) )
 
-    bool          isRegularSessionBar = ( isEnabled and timeframe.isintraday ) ? this.isRegularSessionBar() : false
+    bool          isRegularSessionBar = ( isEnabled and timeframe.isintraday ) ? not( na(time(timeframe.period, regularSessionNewYork, TIMEZONE_NEW_YORK)) ) : false
     MarketSession nextMarketSession   = isRegularSessionBar ? MarketSession.Regular : MarketSession.Extended
     this.PreviousMarketSession       := this.CurrentMarketSession
     this.CurrentMarketSession        := nextMarketSession
@@ -673,7 +635,7 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
             if ( didDailySettlementUpdate )
                 settlementsHolder.enforceMaxSize()
 
-            bool       shouldCheckEarlyCloseHoliday = ( holdSettlementAfterEarlyClose and this.HasEarlyCloseHolidayRule )
+            bool       shouldCheckEarlyCloseHoliday = ( holdSettlementAfterEarlyClose and hasEarlyCloseHolidayRule )
             int        settlementCount              = settlementsHolder.MapSettlements.size()
             Settlement currentSettlement            = settlementsHolder.CurrentSettlement
             bool       didSettlementChange          = false
@@ -688,7 +650,6 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
                     if ( shouldReconstructFromOneMin and not( na(oneMinuteSettlementPrice) ) )
                         reconstructedPrice := oneMinuteSettlementPrice
                     else if ( isOneMinuteOrLower and not( na(hlc3[1]) ) and not( na(close[1]) ) )
-                        bool uses30SecondWindow = ( this.SettlementWindowSeconds <= 30 )
                         reconstructedPrice := uses30SecondWindow ? math.round_to_mintick(( hlc3[1] + close[1] ) * 0.5) : math.round_to_mintick(hlc3[1])
                     else
                         reconstructedPrice := not( na(close[1]) ) ? math.round_to_mintick(close[1]) : math.round_to_mintick(close)
@@ -777,7 +738,7 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
                     previousWasFirstSettlement  := settlementItem.IsFirstTrackedSettlement
 
     else if ( isInLookbackWindow and not( timeframe.isintraday ) )
-        SettlementsHolder settlementsHolder            = this.Settlements
+        SettlementsHolder settlementsHolder              = this.Settlements
         float             higherTimeFrameSettlementPrice = isCustomSettlementActive ? roundedCustomSettlement : ( ( ( bar_index > 0 ) and not( na(close[1]) ) ) ? math.round_to_mintick(close[1]) : math.round_to_mintick(close) )
         if ( na(settlementsHolder.CurrentSettlement) )
             Settlement initialSettlement = Settlement.new(
