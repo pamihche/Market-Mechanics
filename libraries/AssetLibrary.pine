@@ -13,12 +13,12 @@ export const int MAIN_ASSET_ID   = 0
 export const int SECOND_ASSET_ID = 1
 export const int THIRD_ASSET_ID  = 2
 
-const string TIMEZONE_ET          = "America/New_York"
-const string SESS_POST_FIX_INDEX  = "1600-1700:1234567"  // US / JP / Global Indices & Crypto Futures (16:00 ET -> 17:00 ET Halt)
-const string SESS_POST_FIX_EQUITY = "1600-2000:1234567"  // US Equities / Cash Indices Post-Market (16:00 ET RTH Close -> 20:00 ET)
-const string SESS_POST_FIX_FX     = "1500-1700:1234567"  // CME FX / Spot FX (15:00 ET -> 17:00 ET Halt)
-const string SESS_POST_FIX_ENERGY = "1430-1700:1234567"  // NYMEX Energy (14:30 ET -> 17:00 ET Halt)
-const string SESS_POST_FIX_METALS = "1330-1700:1234567"  // COMEX Metals (13:30 ET -> 17:00 ET Halt)
+const string TIMEZONE_NEW_YORK              = "America/New_York"
+const string POST_SETTLEMENT_SESSION_INDEX  = "1600-1700:1234567"  // US / JP / Global Indices & Crypto Futures (16:00 ET -> 17:00 ET Halt)
+const string POST_SETTLEMENT_SESSION_EQUITY = "1600-2000:1234567"  // US Equities / Cash Indices Post-Market (16:00 ET RTH Close -> 20:00 ET)
+const string POST_SETTLEMENT_SESSION_FOREX  = "1500-1700:1234567"  // CME FX / Spot FX (15:00 ET -> 17:00 ET Halt)
+const string POST_SETTLEMENT_SESSION_ENERGY = "1430-1700:1234567"  // NYMEX Energy (14:30 ET -> 17:00 ET Halt)
+const string POST_SETTLEMENT_SESSION_METALS = "1330-1700:1234567"  // COMEX Metals (13:30 ET -> 17:00 ET Halt)
 
 
 //====================================================================
@@ -69,58 +69,57 @@ export type Assets
 
 
 export type AssetProfile
-    AssetClass Class                    = AssetClass.UsEquityIndex
-    string     ClassName                = "US Equity Index"
-    float      MaxCbPct                 = 7.0
-    bool       UsesOfficialSettle       = false
-    bool       UsesOfficialRthCls       = false
-    bool       HasEarlyCloseHolidayRule = true
-    bool       Is30SecFix               = true
-    bool       HasHalfHourFix           = false
-    string     PostFixSessEt            = "1600-1700:1234567"
-    int        FixStartMinEt            = 960
-    int        MaxPostFixTfSec          = 3600
-    string     DailyRefTicker           = ""
-    float      GoldbachScale            = 1.0
+    AssetClass Class                               = AssetClass.UsEquityIndex
+    string     ClassName                           = "US Equity Index"
+    float      MaxCircuitBreakerPercent            = 7.0
+    bool       UsesOfficialExchangeSettlement      = false
+    bool       UsesRegularSessionClose             = false
+    bool       HasEarlyCloseHolidayRule            = true
+    int        SettlementWindowSeconds             = 30
+    string     PostSettlementSessionNewYork        = "1600-1700:1234567"
+    int        PostSettlementStartMinuteOfDay      = 960
+    int        MaxPostSettlementTimeFrameInSeconds = 3600
+    string     DailyReferenceTicker                = ""
+    float      GoldbachPriceScale                  = 1.0
 
 
 export type SettlementSession
-    int   StartTime        = 0
-    int   EndTime          = 0
-    int   BarCount         = 0
-    int   SettleRefTime    = 0
-    float FixPrice         = na
-    float CapturedFixPrice = na
-    float PrevFixPrice     = na
-    bool  StartedAtPostFix = false
-    bool  SettledAtNewDay  = false
-    bool  IsHolidayHold    = false
-    bool  IsInitialBar     = false
-    float SessionHigh      = na
-    float SessionLow       = na
+    int   StartTime                    = 0
+    int   EndTime                      = 0
+    int   BarCount                     = 0
+    int   DailyLookupTimestamp         = 0
+    float SettlementPrice              = na
+    float ReconstructedSettlementPrice = na
+    float PreviousSettlementPrice      = na
+    bool  StartedAtPostSettlement      = false
+    bool  RolledIntoNewTradingDay      = false
+    bool  IsHolidayCarryover           = false
+    bool  IsFirstTrackedSession        = false
+    float HighPrice                    = na
+    float LowPrice                     = na
 
 
-export type SettlementTracker
-    AssetProfile             Profile               = na
-    int                      TimeFrameInSeconds    = 0
-    bool                     CanDetectPost         = false
-    bool                     IsOneMinChart         = false
-    bool                     IsSubMinChart         = false
-    int                      MaxStoredSessions     = 22
-    int                      LookbackCutoffTs      = 0
-    int                      LastTradingDay        = 0
-    bool                     PrevInPostFix         = false
-    array<SettlementSession> Sessions              = na
-    int                      HistCutoffCloseTime   = 0
-    bool                     InPostFixNow          = false
-    varip bool               HasFetchedDaily       = false
-    varip int                LastDailyFetchRefTime = -1
-    varip int                UnclosedHistT0        = -1
-    varip float              UnclosedHistC0        = na
-    varip array<int>         CachedCloseTimes      = na
-    varip array<float>       CachedCloses          = na
-    varip int                Last1mFetchTime       = -1
-    varip float              Cached1mFix           = na
+export type AssetSettlement
+    AssetProfile             Profile                             = na
+    int                      TimeFrameInSeconds                  = 0
+    bool                     CanDetectPostSettlement             = false
+    bool                     IsOneMinuteTimeFrame                = false
+    bool                     IsSubMinuteTimeFrame                = false
+    int                      MaxStoredSessions                   = 22
+    int                      LookbackStartTimestamp              = 0
+    int                      PreviousTradingDayTimestamp         = 0
+    bool                     WasInPostSettlement                 = false
+    bool                     IsInPostSettlement                  = false
+    int                      LastHistoricalBarCloseTime          = 0
+    array<SettlementSession> Sessions                            = na
+    varip bool               HasFetchedDailySettlements          = false
+    varip int                LastFetchedDailyLookupTimestamp     = -1
+    varip int                UnclosedHistoricalDailyCloseTime    = -1
+    varip float              UnclosedHistoricalDailyClosePrice   = na
+    varip array<int>         CachedDailyCloseTimes               = na
+    varip array<float>       CachedDailyClosePrices              = na
+    varip int                LastReconstructedOneMinuteTimestamp = -1
+    varip float              CachedOneMinuteSettlementPrice      = na
 
 
 //====================================================================
@@ -128,7 +127,7 @@ export type SettlementTracker
 //====================================================================
 
 getTickerExchangePrefix(string tickerRoot) =>
-    string prefix = switch tickerRoot
+    string exchangePrefix = switch tickerRoot
         // INDICES (CME / CBOT)
         "YM"  => "CBOT_MINI"
         "MYM" => "CBOT_MINI"
@@ -164,29 +163,29 @@ getTickerExchangePrefix(string tickerRoot) =>
         // DEFAULT
         =>       "CME_MINI"
 
-    prefix
+    exchangePrefix
 
 
 export getAutoDetectedPairedAssets() =>
     PairedAssets pairedAssets = PairedAssets.new()
 
-    for strTriadList in array.from(
+    for triadText in array.from(
         "NQ,YM,ES",    "CL,RB,HO",    "GC,SI,HG",
         "MNQ,MYM,MES", "MCL,MRB,MHO", "MGC,SIL,MHG",
         "RTY,YM",      "M2K,MYM"
     )
-        array<string> splitArrayId = str.split(strTriadList, ",")
+        array<string> triadSymbols = str.split(triadText, ",")
 
-        int mainAssetIndex = splitArrayId.indexof(syminfo.root)
+        int mainAssetIndex = triadSymbols.indexof(syminfo.root)
         if ( mainAssetIndex < 0 )
             continue
 
-        splitArrayId.remove(mainAssetIndex)
-        if ( splitArrayId.size() == 0 )
+        triadSymbols.remove(mainAssetIndex)
+        if ( triadSymbols.size() == 0 )
             continue
 
-        string secondRoot    = str.trim(splitArrayId.get(0))
-        string thirdRootRaw  = ( splitArrayId.size() > 1 ) ? str.trim(splitArrayId.get(1)) : ""
+        string secondRoot    = str.trim(triadSymbols.get(0))
+        string thirdRootRaw  = ( triadSymbols.size() > 1 ) ? str.trim(triadSymbols.get(1)) : ""
         bool   hasThirdAsset = ( str.length(thirdRootRaw) > 0 )
         string assetSuffix   = str.replace(syminfo.ticker, syminfo.root, '')
 
@@ -220,26 +219,25 @@ export method isThirdAssetEnabled(Assets this) =>
 
 
 export method configure(Assets this, bool enableSecondAsset = true, bool enableThirdAsset = true, string customSecondTicker = na, string customThirdTicker = na) =>
-    PairedAssets paired = this.PairedAssets
-    bool hasAutoPaired  = not( na(paired) )
+    PairedAssets pairedAssets    = this.PairedAssets
+    bool         hasAutoPaired   = not( na(pairedAssets) )
+    bool         hasCustomSecond = not( na(customSecondTicker) )
+    bool         hasCustomThird  = not( na(customThirdTicker) )
 
-    bool hasCustomSecond = not( na(customSecondTicker) )
-    bool hasCustomThird  = not( na(customThirdTicker) )
-
-    bool secondValid = ( enableSecondAsset and ( hasCustomSecond or ( hasAutoPaired and not( na(paired.SecondAssetSymbol) ) ) ) )
-    bool thirdValid  = ( enableThirdAsset  and ( hasCustomThird  or ( hasAutoPaired and not( na(paired.ThirdAssetSymbol) ) ) ) )
+    bool isSecondValid = ( enableSecondAsset and ( hasCustomSecond or ( hasAutoPaired and not( na(pairedAssets.SecondAssetSymbol) ) ) ) )
+    bool isThirdValid  = ( enableThirdAsset  and ( hasCustomThird  or ( hasAutoPaired and not( na(pairedAssets.ThirdAssetSymbol) ) ) ) )
 
     this.MainAssetId   := MAIN_ASSET_ID
-    this.SecondAssetId := secondValid ? SECOND_ASSET_ID : -SECOND_ASSET_ID
-    this.ThirdAssetId  := thirdValid  ? THIRD_ASSET_ID  : -THIRD_ASSET_ID
+    this.SecondAssetId := isSecondValid ? SECOND_ASSET_ID : -SECOND_ASSET_ID
+    this.ThirdAssetId  := isThirdValid  ? THIRD_ASSET_ID  : -THIRD_ASSET_ID
 
     this.SecondTicker := na
-    if ( secondValid )
-        this.SecondTicker := hasCustomSecond ? customSecondTicker : ticker.new(paired.SecondAssetExchange, paired.SecondAssetSymbol, adjustment = adjustment.none, backadjustment = backadjustment.on, settlement_as_close = settlement_as_close.off)
+    if ( isSecondValid )
+        this.SecondTicker := hasCustomSecond ? customSecondTicker : ticker.new(pairedAssets.SecondAssetExchange, pairedAssets.SecondAssetSymbol, adjustment = adjustment.none, backadjustment = backadjustment.on, settlement_as_close = settlement_as_close.off)
 
     this.ThirdTicker := na
-    if ( thirdValid )
-        this.ThirdTicker := hasCustomThird ? customThirdTicker : ticker.new(paired.ThirdAssetExchange, paired.ThirdAssetSymbol, adjustment = adjustment.none, backadjustment = backadjustment.on, settlement_as_close = settlement_as_close.off)
+    if ( isThirdValid )
+        this.ThirdTicker := hasCustomThird ? customThirdTicker : ticker.new(pairedAssets.ThirdAssetExchange, pairedAssets.ThirdAssetSymbol, adjustment = adjustment.none, backadjustment = backadjustment.on, settlement_as_close = settlement_as_close.off)
 
     this.IsMainAssetPaired := ( ( this.SecondAssetId > 0 ) or ( this.ThirdAssetId > 0 ) )
 
@@ -248,18 +246,18 @@ export method configure(Assets this, bool enableSecondAsset = true, bool enableT
     this.CorrelatedAssetsIds.clear()
 
     if ( this.IsMainAssetPaired )
-        string mainLabel = hasAutoPaired ? paired.MainAssetSymbolRoot : syminfo.root
+        string mainLabel = hasAutoPaired ? pairedAssets.MainAssetSymbolRoot : syminfo.root
         this.CombinedAssets.push(mainLabel)
         this.CombinedAssetsIds.push(this.MainAssetId)
 
         if ( this.SecondAssetId > 0 )
-            string secondLabel = hasCustomSecond ? customSecondTicker : paired.SecondAssetSymbolRoot
+            string secondLabel = hasCustomSecond ? customSecondTicker : pairedAssets.SecondAssetSymbolRoot
             this.CombinedAssets.push(secondLabel)
             this.CombinedAssetsIds.push(this.SecondAssetId)
             this.CorrelatedAssetsIds.push(this.SecondAssetId)
 
         if ( this.ThirdAssetId > 0 )
-            string thirdLabel = hasCustomThird ? customThirdTicker : paired.ThirdAssetSymbolRoot
+            string thirdLabel = hasCustomThird ? customThirdTicker : pairedAssets.ThirdAssetSymbolRoot
             this.CombinedAssets.push(thirdLabel)
             this.CombinedAssetsIds.push(this.ThirdAssetId)
             this.CorrelatedAssetsIds.push(this.ThirdAssetId)
@@ -282,242 +280,222 @@ export getAssetsInstance(bool enableSecondAsset = true, bool enableThirdAsset = 
 // ASSET PROFILE & SCALING AUTO-DETECTION
 //====================================================================
 
-isSixCharFxTicker(string upperTicker) =>
-    bool isFx = false
+isSixCharForexTicker(string upperTicker) =>
+    bool isForexPair = false
     if ( str.length(upperTicker) == 6 )
-        array<string> ccyCodes = array.from("USD", "EUR", "GBP", "JPY", "AUD", "NZD", "CAD", "CHF", "SEK", "NOK", "MXN", "ZAR", "SGD", "HKD", "CNH")
-        string baseCcy  = str.substring(upperTicker, 0, 3)
-        string quoteCcy = str.substring(upperTicker, 3, 6)
-        isFx := ( ccyCodes.includes(baseCcy) and ccyCodes.includes(quoteCcy) )
-    isFx
+        array<string> currencyCodes = array.from("USD", "EUR", "GBP", "JPY", "AUD", "NZD", "CAD", "CHF", "SEK", "NOK", "MXN", "ZAR", "SGD", "HKD", "CNH")
+        string baseCurrency  = str.substring(upperTicker, 0, 3)
+        string quoteCurrency = str.substring(upperTicker, 3, 6)
+        isForexPair := ( currencyCodes.includes(baseCurrency) and currencyCodes.includes(quoteCurrency) )
+    isForexPair
 
 
-containsAnyToken(string haystack, array<string> tokens) =>
-    bool matched = false
-    for tok in tokens
-        if ( str.contains(haystack, tok) )
-            matched := true
+containsAnySubstring(string targetText, array<string> substrings) =>
+    bool hasMatch = false
+    for token in substrings
+        if ( str.contains(targetText, token) )
+            hasMatch := true
             break
-    matched
+    hasMatch
 
 
-resolveGoldbachPriceScale(AssetClass assetClass, string symType, string rootUpper, string tickerUpper) =>
-    float scale = 1.0
+resolveGoldbachPriceScale(AssetClass assetClass, string symbolType, string upperRoot, string upperTicker) =>
+    float priceScale = 1.0
     if ( assetClass == AssetClass.Forex )
-        bool isDxy   = ( ( rootUpper == "DX" ) or str.contains(tickerUpper, "DXY") )
-        bool is6jFut = ( ( ( symType == "futures" ) or ( symType == "future" ) ) and ( ( rootUpper == "6J" ) or ( rootUpper == "J7" ) ) )
-        bool isJpyFx = ( not( is6jFut ) and str.contains(tickerUpper, "JPY") )
-        scale       := isDxy ? 100.0 : ( is6jFut ? 1000000.0 : ( isJpyFx ? 100.0 : 10000.0 ) )
-    scale
+        bool isDollarIndex   = ( ( upperRoot == "DX" ) or str.contains(upperTicker, "DXY") )
+        bool isYenFutures    = ( ( ( symbolType == "futures" ) or ( symbolType == "future" ) ) and ( ( upperRoot == "6J" ) or ( upperRoot == "J7" ) ) )
+        bool isYenSpotOrCfd  = ( not( isYenFutures ) and str.contains(upperTicker, "JPY") )
+        priceScale          := isDollarIndex ? 100.0 : ( isYenFutures ? 1000000.0 : ( isYenSpotOrCfd ? 100.0 : 10000.0 ) )
+    priceScale
 
 
 export detectAssetProfile() =>
-    string symType     = syminfo.type
-    string rootUpper   = str.upper(syminfo.root)
-    string tickerUpper = str.upper(syminfo.ticker)
+    string symbolType  = syminfo.type
+    string upperRoot   = str.upper(syminfo.root)
+    string upperTicker = str.upper(syminfo.ticker)
 
-    AssetClass assetClass  = AssetClass.UsEquityIndex
-    string     className   = "US Equity Index"
-    float      maxPct      = 7.0
-    bool       isFutures   = ( ( symType == "futures" ) or ( symType == "future" ) )
-    bool       usesSettle  = isFutures
-    bool       usesRthCls  = ( ( symType == "stock" ) or ( symType == "fund" ) or ( symType == "dr" ) or ( symType == "index" ) )
-    bool       holRule     = true
-    bool       is30Sec     = true
-    bool       halfHourFix = false
-    string     postFixSess = SESS_POST_FIX_INDEX
+    AssetClass assetClass                     = AssetClass.UsEquityIndex
+    string     className                      = "US Equity Index"
+    float      maxCircuitBreakerPercent       = 7.0
+    bool       isFuturesContract              = ( ( symbolType == "futures" ) or ( symbolType == "future" ) )
+    bool       usesOfficialExchangeSettlement = isFuturesContract
+    bool       usesRegularSessionClose        = ( ( symbolType == "stock" ) or ( symbolType == "fund" ) or ( symbolType == "dr" ) or ( symbolType == "index" ) )
+    bool       hasEarlyCloseHolidayRule       = true
+    int        settlementWindowSeconds        = 30
+    string     postSettlementSessionNewYork   = POST_SETTLEMENT_SESSION_INDEX
 
-    if ( isFutures )
-        array<string> usIdxRoots  = array.from("ES", "MES", "NES", "NQ", "MNQ", "NNQ", "YM", "MYM", "NDOW", "RTY", "M2K", "N2K", "EMD", "MMC", "SMC", "MSC", "QSPX", "QNDX", "QDOW", "QRTY")
-        array<string> jpIdxRoots  = array.from("NIY", "NKD", "MNI", "MNK", "ENY", "TPY", "TPD")
-        array<string> euIdxRoots  = array.from("FDX", "FDAX", "FDXM", "FESX", "FT5", "DVE", "Z")
-        array<string> metalRoots  = array.from("GC", "MGC", "QO", "SI", "SIL", "QI", "HG", "MHG", "QC", "PL", "PA")
-        array<string> energyRoots = array.from("CL", "MCL", "QM", "RB", "MRB", "HO", "MHO", "NG", "QG", "MNG", "BZ")
-        array<string> fxRoots     = array.from("6E", "M6E", "E7", "6B", "M6B", "6J", "J7", "6A", "M6A", "6C", "6S", "6N", "DX")
-        array<string> cryptoRoots = array.from("BTC", "MBT", "ETH", "MET", "SOL", "MSL")
+    if ( isFuturesContract )
+        array<string> usIndexRoots = array.from("ES", "MES", "NES", "NQ", "MNQ", "NNQ", "YM", "MYM", "NDOW", "RTY", "M2K", "N2K", "EMD", "MMC", "SMC", "MSC", "QSPX", "QNDX", "QDOW", "QRTY")
+        array<string> jpIndexRoots = array.from("NIY", "NKD", "MNI", "MNK", "ENY", "TPY", "TPD")
+        array<string> euIndexRoots = array.from("FDX", "FDAX", "FDXM", "FESX", "FT5", "DVE", "Z")
+        array<string> metalRoots   = array.from("GC", "MGC", "QO", "SI", "SIL", "QI", "HG", "MHG", "QC", "PL", "PA")
+        array<string> energyRoots  = array.from("CL", "MCL", "QM", "RB", "MRB", "HO", "MHO", "NG", "QG", "MNG", "BZ")
+        array<string> forexRoots   = array.from("6E", "M6E", "E7", "6B", "M6B", "6J", "J7", "6A", "M6A", "6C", "6S", "6N", "DX")
+        array<string> cryptoRoots  = array.from("BTC", "MBT", "ETH", "MET", "SOL", "MSL")
 
-        if ( usIdxRoots.includes(rootUpper) )
-            assetClass  := AssetClass.UsEquityIndex
-            className   := "US Equity Index"
-            maxPct      := 7.0
-            holRule     := true
-            is30Sec     := true
-            halfHourFix := false
-            postFixSess := SESS_POST_FIX_INDEX
-        else if ( jpIdxRoots.includes(rootUpper) )
-            assetClass  := AssetClass.JpEquityIndex
-            className   := "JP Equity Index"
-            maxPct      := 8.0
-            holRule     := false
-            is30Sec     := true
-            halfHourFix := false
-            postFixSess := SESS_POST_FIX_INDEX
-        else if ( euIdxRoots.includes(rootUpper) )
-            assetClass  := AssetClass.EuEquityIndex
-            className   := "Global Equity Index"
-            maxPct      := 7.0
-            holRule     := false
-            is30Sec     := true
-            halfHourFix := false
-            postFixSess := SESS_POST_FIX_INDEX
-        else if ( metalRoots.includes(rootUpper) )
-            assetClass  := AssetClass.Metals
-            className   := "Metals"
-            maxPct      := 10.0
-            holRule     := false
-            is30Sec     := false
-            halfHourFix := true
-            postFixSess := SESS_POST_FIX_METALS
-        else if ( energyRoots.includes(rootUpper) )
-            assetClass  := AssetClass.Energy
-            className   := "Energy"
-            maxPct      := 10.0
-            holRule     := false
-            is30Sec     := false
-            halfHourFix := true
-            postFixSess := SESS_POST_FIX_ENERGY
-        else if ( fxRoots.includes(rootUpper) )
-            assetClass  := AssetClass.Forex
-            className   := "FX Futures"
-            maxPct      := 4.0
-            holRule     := false
-            is30Sec     := true
-            halfHourFix := false
-            postFixSess := SESS_POST_FIX_FX
-        else if ( cryptoRoots.includes(rootUpper) )
-            assetClass  := AssetClass.Crypto
-            className   := "Crypto Futures"
-            maxPct      := 10.0
-            holRule     := false
-            is30Sec     := true
-            halfHourFix := false
-            postFixSess := SESS_POST_FIX_INDEX
+        if ( usIndexRoots.includes(upperRoot) )
+            assetClass                   := AssetClass.UsEquityIndex
+            className                    := "US Equity Index"
+            maxCircuitBreakerPercent     := 7.0
+            hasEarlyCloseHolidayRule     := true
+            settlementWindowSeconds      := 30
+            postSettlementSessionNewYork := POST_SETTLEMENT_SESSION_INDEX
+        else if ( jpIndexRoots.includes(upperRoot) )
+            assetClass                   := AssetClass.JpEquityIndex
+            className                    := "JP Equity Index"
+            maxCircuitBreakerPercent     := 8.0
+            hasEarlyCloseHolidayRule     := false
+            settlementWindowSeconds      := 30
+            postSettlementSessionNewYork := POST_SETTLEMENT_SESSION_INDEX
+        else if ( euIndexRoots.includes(upperRoot) )
+            assetClass                   := AssetClass.EuEquityIndex
+            className                    := "Global Equity Index"
+            maxCircuitBreakerPercent     := 7.0
+            hasEarlyCloseHolidayRule     := false
+            settlementWindowSeconds      := 30
+            postSettlementSessionNewYork := POST_SETTLEMENT_SESSION_INDEX
+        else if ( metalRoots.includes(upperRoot) )
+            assetClass                   := AssetClass.Metals
+            className                    := "Metals"
+            maxCircuitBreakerPercent     := 10.0
+            hasEarlyCloseHolidayRule     := false
+            settlementWindowSeconds      := 60
+            postSettlementSessionNewYork := POST_SETTLEMENT_SESSION_METALS
+        else if ( energyRoots.includes(upperRoot) )
+            assetClass                   := AssetClass.Energy
+            className                    := "Energy"
+            maxCircuitBreakerPercent     := 10.0
+            hasEarlyCloseHolidayRule     := false
+            settlementWindowSeconds      := 60
+            postSettlementSessionNewYork := POST_SETTLEMENT_SESSION_ENERGY
+        else if ( forexRoots.includes(upperRoot) )
+            assetClass                   := AssetClass.Forex
+            className                    := "FX Futures"
+            maxCircuitBreakerPercent     := 4.0
+            hasEarlyCloseHolidayRule     := false
+            settlementWindowSeconds      := 30
+            postSettlementSessionNewYork := POST_SETTLEMENT_SESSION_FOREX
+        else if ( cryptoRoots.includes(upperRoot) )
+            assetClass                   := AssetClass.Crypto
+            className                    := "Crypto Futures"
+            maxCircuitBreakerPercent     := 10.0
+            hasEarlyCloseHolidayRule     := false
+            settlementWindowSeconds      := 30
+            postSettlementSessionNewYork := POST_SETTLEMENT_SESSION_INDEX
         else
-            assetClass  := AssetClass.UsEquityIndex
-            className   := "Futures"
-            maxPct      := 7.0
-            holRule     := true
-            is30Sec     := true
-            halfHourFix := false
-            postFixSess := SESS_POST_FIX_INDEX
-    else if ( symType == "forex" )
-        assetClass  := AssetClass.Forex
-        className   := "Spot FX"
-        maxPct      := 4.0
-        holRule     := false
-        is30Sec     := true
-        halfHourFix := false
-        postFixSess := SESS_POST_FIX_FX
-    else if ( symType == "crypto" )
-        assetClass  := AssetClass.Crypto
-        className   := "Crypto"
-        maxPct      := 10.0
-        holRule     := false
-        is30Sec     := true
-        halfHourFix := false
-        postFixSess := SESS_POST_FIX_INDEX
-    else if ( symType == "index" )
-        if ( containsAnyToken(tickerUpper, array.from("JP225", "JPN225", "NI225", "NKY", "TOPIX")) )
-            assetClass  := AssetClass.JpEquityIndex
-            className   := "JP Index"
-            maxPct      := 8.0
-            holRule     := false
-            is30Sec     := true
-            halfHourFix := false
-            postFixSess := SESS_POST_FIX_EQUITY
-        else if ( str.contains(tickerUpper, "DXY") )
-            assetClass  := AssetClass.Forex
-            className   := "FX Index"
-            maxPct      := 4.0
-            holRule     := false
-            is30Sec     := true
-            halfHourFix := false
-            postFixSess := SESS_POST_FIX_FX
+            assetClass                   := AssetClass.UsEquityIndex
+            className                    := "Futures"
+            maxCircuitBreakerPercent     := 7.0
+            hasEarlyCloseHolidayRule     := true
+            settlementWindowSeconds      := 30
+            postSettlementSessionNewYork := POST_SETTLEMENT_SESSION_INDEX
+    else if ( symbolType == "forex" )
+        assetClass                   := AssetClass.Forex
+        className                    := "Spot FX"
+        maxCircuitBreakerPercent     := 4.0
+        hasEarlyCloseHolidayRule     := false
+        settlementWindowSeconds      := 30
+        postSettlementSessionNewYork := POST_SETTLEMENT_SESSION_FOREX
+    else if ( symbolType == "crypto" )
+        assetClass                   := AssetClass.Crypto
+        className                    := "Crypto"
+        maxCircuitBreakerPercent     := 10.0
+        hasEarlyCloseHolidayRule     := false
+        settlementWindowSeconds      := 30
+        postSettlementSessionNewYork := POST_SETTLEMENT_SESSION_INDEX
+    else if ( symbolType == "index" )
+        if ( containsAnySubstring(upperTicker, array.from("JP225", "JPN225", "NI225", "NKY", "TOPIX")) )
+            assetClass                   := AssetClass.JpEquityIndex
+            className                    := "JP Index"
+            maxCircuitBreakerPercent     := 8.0
+            hasEarlyCloseHolidayRule     := false
+            settlementWindowSeconds      := 30
+            postSettlementSessionNewYork := POST_SETTLEMENT_SESSION_EQUITY
+        else if ( str.contains(upperTicker, "DXY") )
+            assetClass                   := AssetClass.Forex
+            className                    := "FX Index"
+            maxCircuitBreakerPercent     := 4.0
+            hasEarlyCloseHolidayRule     := false
+            settlementWindowSeconds      := 30
+            postSettlementSessionNewYork := POST_SETTLEMENT_SESSION_FOREX
         else
-            assetClass  := AssetClass.UsEquityIndex
-            className   := "Equity Index"
-            maxPct      := 7.0
-            holRule     := false
-            is30Sec     := true
-            halfHourFix := false
-            postFixSess := SESS_POST_FIX_EQUITY
-    else if ( symType == "cfd" )
-        if ( containsAnyToken(tickerUpper, array.from("XAU", "XAG", "XPT", "XPD", "GOLD", "SILVER", "COPPER")) )
-            assetClass  := AssetClass.Metals
-            className   := "Metals CFD"
-            maxPct      := 10.0
-            holRule     := false
-            is30Sec     := false
-            halfHourFix := true
-            postFixSess := SESS_POST_FIX_METALS
-        else if ( containsAnyToken(tickerUpper, array.from("WTI", "OIL", "BRENT", "XTI", "XBR", "NGAS", "NATGAS")) )
-            assetClass  := AssetClass.Energy
-            className   := "Energy CFD"
-            maxPct      := 10.0
-            holRule     := false
-            is30Sec     := false
-            halfHourFix := true
-            postFixSess := SESS_POST_FIX_ENERGY
-        else if ( containsAnyToken(tickerUpper, array.from("JP225", "JPN225", "NI225")) )
-            assetClass  := AssetClass.JpEquityIndex
-            className   := "JP Index CFD"
-            maxPct      := 8.0
-            holRule     := false
-            is30Sec     := true
-            halfHourFix := false
-            postFixSess := SESS_POST_FIX_INDEX
-        else if ( isSixCharFxTicker(tickerUpper) )
-            assetClass  := AssetClass.Forex
-            className   := "FX CFD"
-            maxPct      := 4.0
-            holRule     := false
-            is30Sec     := true
-            halfHourFix := false
-            postFixSess := SESS_POST_FIX_FX
+            assetClass                   := AssetClass.UsEquityIndex
+            className                    := "Equity Index"
+            maxCircuitBreakerPercent     := 7.0
+            hasEarlyCloseHolidayRule     := false
+            settlementWindowSeconds      := 30
+            postSettlementSessionNewYork := POST_SETTLEMENT_SESSION_EQUITY
+    else if ( symbolType == "cfd" )
+        if ( containsAnySubstring(upperTicker, array.from("XAU", "XAG", "XPT", "XPD", "GOLD", "SILVER", "COPPER")) )
+            assetClass                   := AssetClass.Metals
+            className                    := "Metals CFD"
+            maxCircuitBreakerPercent     := 10.0
+            hasEarlyCloseHolidayRule     := false
+            settlementWindowSeconds      := 60
+            postSettlementSessionNewYork := POST_SETTLEMENT_SESSION_METALS
+        else if ( containsAnySubstring(upperTicker, array.from("WTI", "OIL", "BRENT", "XTI", "XBR", "NGAS", "NATGAS")) )
+            assetClass                   := AssetClass.Energy
+            className                    := "Energy CFD"
+            maxCircuitBreakerPercent     := 10.0
+            hasEarlyCloseHolidayRule     := false
+            settlementWindowSeconds      := 60
+            postSettlementSessionNewYork := POST_SETTLEMENT_SESSION_ENERGY
+        else if ( containsAnySubstring(upperTicker, array.from("JP225", "JPN225", "NI225")) )
+            assetClass                   := AssetClass.JpEquityIndex
+            className                    := "JP Index CFD"
+            maxCircuitBreakerPercent     := 8.0
+            hasEarlyCloseHolidayRule     := false
+            settlementWindowSeconds      := 30
+            postSettlementSessionNewYork := POST_SETTLEMENT_SESSION_INDEX
+        else if ( isSixCharForexTicker(upperTicker) )
+            assetClass                   := AssetClass.Forex
+            className                    := "FX CFD"
+            maxCircuitBreakerPercent     := 4.0
+            hasEarlyCloseHolidayRule     := false
+            settlementWindowSeconds      := 30
+            postSettlementSessionNewYork := POST_SETTLEMENT_SESSION_FOREX
         else
-            assetClass  := AssetClass.UsEquityIndex
-            className   := "Index CFD"
-            maxPct      := 7.0
-            holRule     := true
-            is30Sec     := true
-            halfHourFix := false
-            postFixSess := SESS_POST_FIX_INDEX
-    else if ( ( symType == "stock" ) or ( symType == "fund" ) or ( symType == "dr" ) )
-        assetClass  := AssetClass.Equity
-        className   := "US Equity / ETF"
-        maxPct      := 7.0
-        holRule     := false
-        is30Sec     := true
-        halfHourFix := false
-        postFixSess := SESS_POST_FIX_EQUITY
+            assetClass                   := AssetClass.UsEquityIndex
+            className                    := "Index CFD"
+            maxCircuitBreakerPercent     := 7.0
+            hasEarlyCloseHolidayRule     := true
+            settlementWindowSeconds      := 30
+            postSettlementSessionNewYork := POST_SETTLEMENT_SESSION_INDEX
+    else if ( ( symbolType == "stock" ) or ( symbolType == "fund" ) or ( symbolType == "dr" ) )
+        assetClass                   := AssetClass.Equity
+        className                    := "US Equity / ETF"
+        maxCircuitBreakerPercent     := 7.0
+        hasEarlyCloseHolidayRule     := false
+        settlementWindowSeconds      := 30
+        postSettlementSessionNewYork := POST_SETTLEMENT_SESSION_EQUITY
     else
-        assetClass  := AssetClass.Other
-        className   := "Instrument"
-        maxPct      := 7.0
-        holRule     := false
-        is30Sec     := true
-        halfHourFix := false
-        postFixSess := SESS_POST_FIX_INDEX
+        assetClass                   := AssetClass.Other
+        className                    := "Instrument"
+        maxCircuitBreakerPercent     := 7.0
+        hasEarlyCloseHolidayRule     := false
+        settlementWindowSeconds      := 30
+        postSettlementSessionNewYork := POST_SETTLEMENT_SESSION_INDEX
 
-    int    fixStartMin = ( ( int(str.tonumber(str.substring(postFixSess, 0, 2))) * 60 ) + int(str.tonumber(str.substring(postFixSess, 2, 4))) )
-    int    maxPostSec  = halfHourFix ? 1800 : 3600
-    string dailyRef    = usesSettle ? ticker.modify(syminfo.tickerid, settlement_as_close = settlement_as_close.on) : ( usesRthCls ? ticker.modify(syminfo.tickerid, session = session.regular) : syminfo.tickerid )
-    float  gbScale     = resolveGoldbachPriceScale(assetClass, symType, rootUpper, tickerUpper)
+    int    settlementHourOfDay                = int(str.tonumber(str.substring(postSettlementSessionNewYork, 0, 2)))
+    int    settlementMinuteOfHour             = int(str.tonumber(str.substring(postSettlementSessionNewYork, 2, 4)))
+    int    postSettlementStartMinuteOfDay     = ( ( settlementHourOfDay * 60 ) + settlementMinuteOfHour )
+    int    maxPostSettlementTimeFrameSeconds  = ( settlementMinuteOfHour == 0 ) ? 3600 : 1800
+    string dailyReferenceTicker               = usesOfficialExchangeSettlement ? ticker.modify(syminfo.tickerid, settlement_as_close = settlement_as_close.on) : ( usesRegularSessionClose ? ticker.modify(syminfo.tickerid, session = session.regular) : syminfo.tickerid )
+    float  goldbachPriceScale                 = resolveGoldbachPriceScale(assetClass, symbolType, upperRoot, upperTicker)
 
     AssetProfile.new(
-        Class                    = assetClass,
-        ClassName                = className,
-        MaxCbPct                 = maxPct,
-        UsesOfficialSettle       = usesSettle,
-        UsesOfficialRthCls       = usesRthCls,
-        HasEarlyCloseHolidayRule = holRule,
-        Is30SecFix               = is30Sec,
-        HasHalfHourFix           = halfHourFix,
-        PostFixSessEt            = postFixSess,
-        FixStartMinEt            = fixStartMin,
-        MaxPostFixTfSec          = maxPostSec,
-        DailyRefTicker           = dailyRef,
-        GoldbachScale            = gbScale
+        Class                               = assetClass,
+        ClassName                           = className,
+        MaxCircuitBreakerPercent            = maxCircuitBreakerPercent,
+        UsesOfficialExchangeSettlement      = usesOfficialExchangeSettlement,
+        UsesRegularSessionClose             = usesRegularSessionClose,
+        HasEarlyCloseHolidayRule            = hasEarlyCloseHolidayRule,
+        SettlementWindowSeconds             = settlementWindowSeconds,
+        PostSettlementSessionNewYork        = postSettlementSessionNewYork,
+        PostSettlementStartMinuteOfDay      = postSettlementStartMinuteOfDay,
+        MaxPostSettlementTimeFrameInSeconds = maxPostSettlementTimeFrameSeconds,
+        DailyReferenceTicker                = dailyReferenceTicker,
+        GoldbachPriceScale                  = goldbachPriceScale
     )
 
 
@@ -526,243 +504,243 @@ export detectAssetProfile() =>
 //====================================================================
 
 isBarInCurrentTradingDayInternal() =>
-    varip int lastDay   = 0
-    varip int timeClose = 0
-    if ( barstate.isnew and ( time_tradingday != lastDay ) )
-        lastDay   := time_tradingday
-        timeClose := nz(time_close("1D"))
-    ( timeClose > last_bar_time )
+    varip int cachedTradingDayTimestamp = 0
+    varip int cachedDailyCloseTimestamp = 0
+    if ( barstate.isnew and ( time_tradingday != cachedTradingDayTimestamp ) )
+        cachedTradingDayTimestamp := time_tradingday
+        cachedDailyCloseTimestamp := nz(time_close("1D"))
+    ( cachedDailyCloseTimestamp > last_bar_time )
 
 
-get1mFixAtSessionStartInternal() =>
-    var AssetProfile p     = detectAssetProfile()
-    var bool         is30  = p.Is30SecFix
-    var int          stMin = p.FixStartMinEt
-    float result = na
-    for k = 0 to 62
-        int barTime = time[k]
-        if ( not( na(barTime) ) )
-            int barMin = ( ( hour(barTime, TIMEZONE_ET) * 60 ) + minute(barTime, TIMEZONE_ET) )
-            if ( barMin < stMin )
-                float h3 = ( ( high[k] + low[k] + close[k] ) / 3.0 )
-                result  := is30 ? math.round_to_mintick(( h3 + close[k] ) * 0.5) : math.round_to_mintick(h3)
+getOneMinuteSettlementAtSessionStartInternal() =>
+    var AssetProfile profile                        = detectAssetProfile()
+    var bool         uses30SecondWindow             = ( profile.SettlementWindowSeconds <= 30 )
+    var int          postSettlementStartMinuteOfDay = profile.PostSettlementStartMinuteOfDay
+    float reconstructedPrice = na
+    for barOffset = 0 to 62
+        int barOpenTime = time[barOffset]
+        if ( not( na(barOpenTime) ) )
+            int barMinuteOfDay = ( ( hour(barOpenTime, TIMEZONE_NEW_YORK) * 60 ) + minute(barOpenTime, TIMEZONE_NEW_YORK) )
+            if ( barMinuteOfDay < postSettlementStartMinuteOfDay )
+                float typicalPrice = ( ( high[barOffset] + low[barOffset] + close[barOffset] ) / 3.0 )
+                reconstructedPrice := uses30SecondWindow ? math.round_to_mintick(( typicalPrice + close[barOffset] ) * 0.5) : math.round_to_mintick(typicalPrice)
                 break
-    result
+    reconstructedPrice
 
 
-resolveDailyFixForTimestamp(array<int> closeTimes, array<float> closes, int refTime, int minCloseTime, int invalidCloseTime) =>
-    float matchedPrice = na
-    int   matchedClose = na
-    if ( not( na(closeTimes) ) and not( na(closes) ) )
-        int cnt = math.min(closeTimes.size(), closes.size())
-        for k = 0 to ( cnt - 1 )
-            int   ct = closeTimes.get(k)
-            float cl = closes.get(k)
-            if ( not( na(ct) ) and not( na(cl) ) and ( ct <= refTime ) and ( ct >= minCloseTime ) and ( ct != invalidCloseTime ) )
-                matchedPrice := math.round_to_mintick(cl)
-                matchedClose := ct
+resolveDailySettlementForTimestamp(array<int> dailyCloseTimes, array<float> dailyClosePrices, int maxCloseTimestamp, int minCloseTimestamp, int excludedCloseTimestamp) =>
+    float matchedSettlementPrice = na
+    int   matchedCloseTimestamp  = na
+    if ( not( na(dailyCloseTimes) ) and not( na(dailyClosePrices) ) )
+        int itemCount = math.min(dailyCloseTimes.size(), dailyClosePrices.size())
+        for index = 0 to ( itemCount - 1 )
+            int   dailyCloseTime  = dailyCloseTimes.get(index)
+            float dailyClosePrice = dailyClosePrices.get(index)
+            if ( not( na(dailyCloseTime) ) and not( na(dailyClosePrice) ) and ( dailyCloseTime <= maxCloseTimestamp ) and ( dailyCloseTime >= minCloseTimestamp ) and ( dailyCloseTime != excludedCloseTimestamp ) )
+                matchedSettlementPrice := math.round_to_mintick(dailyClosePrice)
+                matchedCloseTimestamp  := dailyCloseTime
                 break
-    [matchedPrice, matchedClose]
+    [matchedSettlementPrice, matchedCloseTimestamp]
 
 
-export getSettlementTrackerInstance(int maxHistSessions = 20) =>
-    AssetProfile profile            = detectAssetProfile()
-    int          rawSec             = timeframe.in_seconds()
-    int          timeFrameInSeconds = nz(rawSec, 86400)
-    bool         canDetectPost      = ( timeframe.isintraday and not( na(rawSec) ) and ( rawSec <= profile.MaxPostFixTfSec ) )
-    bool         isOneMin           = ( canDetectPost and ( rawSec == 60 ) )
-    bool         isSubMin           = ( canDetectPost and ( rawSec > 0 ) and ( rawSec < 60 ) )
-    int          clampedHist        = math.max(1, maxHistSessions)
-    int          maxStored          = ( clampedHist + 2 )
-    int          calDaysBack        = math.max(14, ( clampedHist * 2 ) + 7)
-    int          cutoffTs           = math.max(0, last_bar_time - ( calDaysBack * 86400000 ))
+export getAssetSettlementInstance(int maxHistoricalSessions = 20) =>
+    AssetProfile profile                 = detectAssetProfile()
+    int          rawTimeFrameInSeconds   = timeframe.in_seconds()
+    int          timeFrameInSeconds      = nz(rawTimeFrameInSeconds, 86400)
+    bool         canDetectPostSettlement = ( timeframe.isintraday and not( na(rawTimeFrameInSeconds) ) and ( rawTimeFrameInSeconds <= profile.MaxPostSettlementTimeFrameInSeconds ) )
+    bool         isOneMinuteTimeFrame    = ( canDetectPostSettlement and ( rawTimeFrameInSeconds == 60 ) )
+    bool         isSubMinuteTimeFrame    = ( canDetectPostSettlement and ( rawTimeFrameInSeconds > 0 ) and ( rawTimeFrameInSeconds < 60 ) )
+    int          clampedSessionCount     = math.max(1, maxHistoricalSessions)
+    int          maxStoredSessions       = ( clampedSessionCount + 2 )
+    int          calendarDaysLookback    = math.max(14, ( clampedSessionCount * 2 ) + 7)
+    int          lookbackStartTimestamp  = math.max(0, last_bar_time - ( calendarDaysLookback * 86400000 ))
 
-    SettlementTracker.new(
-        Profile               = profile,
-        TimeFrameInSeconds    = timeFrameInSeconds,
-        CanDetectPost         = canDetectPost,
-        IsOneMinChart         = isOneMin,
-        IsSubMinChart         = isSubMin,
-        MaxStoredSessions     = maxStored,
-        LookbackCutoffTs      = cutoffTs,
-        LastTradingDay        = 0,
-        PrevInPostFix         = false,
-        Sessions              = array.new<SettlementSession>(),
-        HistCutoffCloseTime   = 0,
-        InPostFixNow          = false,
-        HasFetchedDaily       = false,
-        LastDailyFetchRefTime = -1,
-        UnclosedHistT0        = -1,
-        UnclosedHistC0        = na,
-        CachedCloseTimes      = array.new<int>(),
-        CachedCloses          = array.new<float>(),
-        Last1mFetchTime       = -1,
-        Cached1mFix           = na
+    AssetSettlement.new(
+        Profile                             = profile,
+        TimeFrameInSeconds                  = timeFrameInSeconds,
+        CanDetectPostSettlement             = canDetectPostSettlement,
+        IsOneMinuteTimeFrame                = isOneMinuteTimeFrame,
+        IsSubMinuteTimeFrame                = isSubMinuteTimeFrame,
+        MaxStoredSessions                   = maxStoredSessions,
+        LookbackStartTimestamp              = lookbackStartTimestamp,
+        PreviousTradingDayTimestamp         = 0,
+        WasInPostSettlement                 = false,
+        IsInPostSettlement                  = false,
+        LastHistoricalBarCloseTime          = 0,
+        Sessions                            = array.new<SettlementSession>(),
+        HasFetchedDailySettlements          = false,
+        LastFetchedDailyLookupTimestamp     = -1,
+        UnclosedHistoricalDailyCloseTime    = -1,
+        UnclosedHistoricalDailyClosePrice   = na,
+        CachedDailyCloseTimes               = array.new<int>(),
+        CachedDailyClosePrices              = array.new<float>(),
+        LastReconstructedOneMinuteTimestamp = -1,
+        CachedOneMinuteSettlementPrice      = na
     )
 
 
-export method getActiveSession(SettlementTracker this) =>
-    int cnt = na(this.Sessions) ? 0 : this.Sessions.size()
-    ( cnt > 0 ) ? this.Sessions.get(cnt - 1) : na
+export method getActiveSession(AssetSettlement this) =>
+    int sessionCount = na(this.Sessions) ? 0 : this.Sessions.size()
+    ( sessionCount > 0 ) ? this.Sessions.get(sessionCount - 1) : na
 
 
-export method getActiveSettlementPrice(SettlementTracker this) =>
-    SettlementSession active = this.getActiveSession()
-    na(active) ? na : active.FixPrice
+export method getActiveSettlementPrice(AssetSettlement this) =>
+    SettlementSession activeSession = this.getActiveSession()
+    na(activeSession) ? na : activeSession.SettlementPrice
 
 
 export method update(
-    SettlementTracker this,
-    bool              isEnabled         = true,
-    bool              hasCustomOverride = false,
-    float             customFixPrice    = na,
-    bool              holdEarlyClose    = true,
-    int               daysToShow        = 3
+    AssetSettlement this,
+    bool            isEnabled                     = true,
+    bool            hasCustomSettlement           = false,
+    float           customSettlementPrice         = na,
+    bool            holdSettlementAfterEarlyClose = true,
+    int             sessionsToShow                = 3
 ) =>
     if ( barstate.ishistory )
-        this.HistCutoffCloseTime := nz(time_close, time)
+        this.LastHistoricalBarCloseTime := nz(time_close, time)
 
-    int  curTd            = nz(time_tradingday)
-    bool inLookbackScope  = ( isEnabled and ( curTd >= this.LookbackCutoffTs ) )
-    bool inCurrTradingDay = inLookbackScope ? isBarInCurrentTradingDayInternal() : false
+    int  currentTradingDayTimestamp = nz(time_tradingday)
+    bool isInLookbackWindow         = ( isEnabled and ( currentTradingDayTimestamp >= this.LookbackStartTimestamp ) )
+    bool isBarInCurrentTradingDay   = isInLookbackWindow ? isBarInCurrentTradingDayInternal() : false
 
-    bool  customActive     = ( hasCustomOverride and not( na(customFixPrice) ) and ( customFixPrice > 0.0 ) )
-    float customFixRounded = customActive ? math.round_to_mintick(customFixPrice) : na
-    bool  needDailySettle  = ( not( customActive ) or ( daysToShow > 1 ) )
-    bool  useLtf1m         = ( isEnabled and not( customActive ) and this.CanDetectPost and ( this.TimeFrameInSeconds > 60 ) )
+    bool  isCustomSettlementActive    = ( hasCustomSettlement and not( na(customSettlementPrice) ) and ( customSettlementPrice > 0.0 ) )
+    float roundedCustomSettlement     = isCustomSettlementActive ? math.round_to_mintick(customSettlementPrice) : na
+    bool  needsDailySettlementHistory = ( not( isCustomSettlementActive ) or ( sessionsToShow > 1 ) )
+    bool  shouldReconstructFromOneMin = ( isEnabled and not( isCustomSettlementActive ) and this.CanDetectPostSettlement and ( this.TimeFrameInSeconds > 60 ) )
 
-    bool inPostFix      = ( inLookbackScope and this.CanDetectPost and not( na(time(timeframe.period, this.Profile.PostFixSessEt, TIMEZONE_ET)) ) )
-    bool isPostFixStart = ( inPostFix and not( this.PrevInPostFix ) and ( bar_index > 0 ) )
-    bool isNewDay       = ( ( this.LastTradingDay > 0 ) and ( curTd != this.LastTradingDay ) )
+    bool isInPostSettlement      = ( isInLookbackWindow and this.CanDetectPostSettlement and not( na(time(timeframe.period, this.Profile.PostSettlementSessionNewYork, TIMEZONE_NEW_YORK)) ) )
+    bool isPostSettlementStart   = ( isInPostSettlement and not( this.WasInPostSettlement ) and ( bar_index > 0 ) )
+    bool isNewTradingDay         = ( ( this.PreviousTradingDayTimestamp > 0 ) and ( currentTradingDayTimestamp != this.PreviousTradingDayTimestamp ) )
 
-    this.PrevInPostFix  := inPostFix
-    this.LastTradingDay := curTd
-    this.InPostFixNow   := inPostFix
+    this.WasInPostSettlement         := isInPostSettlement
+    this.PreviousTradingDayTimestamp := currentTradingDayTimestamp
+    this.IsInPostSettlement          := isInPostSettlement
 
     if ( isEnabled and timeframe.isintraday )
-        // 1. 1m Reconstruction Request — Guarded by varip so it executes ONCE on bar 0 + first tick of today's Post-Settlement rollover
-        float currDayLtf1mFix = this.Cached1mFix
-        if ( useLtf1m and ( barstate.isfirst or ( inCurrTradingDay and isPostFixStart and ( this.Last1mFetchTime != time ) ) ) )
-            currDayLtf1mFix := request.security(
+        // 1. 1-Minute Pre-Halt Settlement Reconstruction — Guarded by varip so it runs ONCE on bar 0 + first tick of today's Post-Settlement rollover
+        float oneMinuteSettlementPrice = this.CachedOneMinuteSettlementPrice
+        if ( shouldReconstructFromOneMin and ( barstate.isfirst or ( isBarInCurrentTradingDay and isPostSettlementStart and ( this.LastReconstructedOneMinuteTimestamp != time ) ) ) )
+            oneMinuteSettlementPrice := request.security(
                 syminfo.tickerid,
                 "1",
-                get1mFixAtSessionStartInternal(),
+                getOneMinuteSettlementAtSessionStartInternal(),
                 gaps                  = barmerge.gaps_off,
                 lookahead             = barmerge.lookahead_off,
                 ignore_invalid_symbol = true,
                 calc_bars_count       = 1500
             )
-            if ( inCurrTradingDay and isPostFixStart )
-                this.Cached1mFix     := currDayLtf1mFix
-                this.Last1mFetchTime := time
+            if ( isBarInCurrentTradingDay and isPostSettlementStart )
+                this.CachedOneMinuteSettlementPrice      := oneMinuteSettlementPrice
+                this.LastReconstructedOneMinuteTimestamp := time
 
-        if ( inLookbackScope )
-            bool              needHolidayCheck = ( needDailySettle and holdEarlyClose and this.Profile.HasEarlyCloseHolidayRule )
-            int               sessionCount     = this.Sessions.size()
-            SettlementSession curSession       = ( sessionCount > 0 ) ? this.Sessions.get(sessionCount - 1) : na
+        if ( isInLookbackWindow )
+            bool              shouldCheckEarlyCloseHoliday = ( needsDailySettlementHistory and holdSettlementAfterEarlyClose and this.Profile.HasEarlyCloseHolidayRule )
+            int               sessionCount                 = this.Sessions.size()
+            SettlementSession currentSession               = ( sessionCount > 0 ) ? this.Sessions.get(sessionCount - 1) : na
 
             // A. First bar of Post-Settlement Session (e.g. 16:00 ET on US Indices)
-            if ( isPostFixStart )
-                if ( not( na(curSession) ) )
-                    curSession.EndTime := time
+            if ( isPostSettlementStart )
+                if ( not( na(currentSession) ) )
+                    currentSession.EndTime := time
 
-                float estFix = na
-                if ( inCurrTradingDay and ( not( customActive ) or not( useLtf1m ) ) )
-                    if ( useLtf1m and not( na(currDayLtf1mFix) ) )
-                        estFix := currDayLtf1mFix
-                    else if ( this.IsOneMinChart and not( na(hlc3[1]) ) and not( na(close[1]) ) )
-                        estFix := this.Profile.Is30SecFix ? math.round_to_mintick(( hlc3[1] + close[1] ) * 0.5) : math.round_to_mintick(hlc3[1])
-                    else if ( this.IsSubMinChart )
-                        int   winSec  = this.Profile.Is30SecFix ? 30 : 60
-                        int   winBars = math.min(bar_index, math.max(1, int(math.round(float(winSec) / float(this.TimeFrameInSeconds)))))
-                        float sumPV   = 0.0
-                        float sumV    = 0.0
-                        float sumP    = 0.0
-                        for k = 1 to 60
-                            if ( k > winBars )
+                float reconstructedPrice = na
+                if ( isBarInCurrentTradingDay and ( not( isCustomSettlementActive ) or not( shouldReconstructFromOneMin ) ) )
+                    if ( shouldReconstructFromOneMin and not( na(oneMinuteSettlementPrice) ) )
+                        reconstructedPrice := oneMinuteSettlementPrice
+                    else if ( this.IsOneMinuteTimeFrame and not( na(hlc3[1]) ) and not( na(close[1]) ) )
+                        bool uses30SecondWindow = ( this.Profile.SettlementWindowSeconds <= 30 )
+                        reconstructedPrice := uses30SecondWindow ? math.round_to_mintick(( hlc3[1] + close[1] ) * 0.5) : math.round_to_mintick(hlc3[1])
+                    else if ( this.IsSubMinuteTimeFrame )
+                        int   windowBarCount = math.min(bar_index, math.max(1, int(math.round(float(this.Profile.SettlementWindowSeconds) / float(this.TimeFrameInSeconds)))))
+                        float priceVolumeSum = 0.0
+                        float volumeSum      = 0.0
+                        float priceSum       = 0.0
+                        for barOffset = 1 to 60
+                            if ( barOffset > windowBarCount )
                                 break
-                            float p = ( ( high[k] + low[k] + close[k] ) / 3.0 )
-                            float v = nz(volume[k], 0.0)
-                            sumP += p
-                            if ( v > 0.0 )
-                                sumPV += ( p * v )
-                                sumV  += v
-                        estFix := ( sumV > 0.0 ) ? math.round_to_mintick(sumPV / sumV) : math.round_to_mintick(sumP / float(winBars))
+                            float typicalPrice = ( ( high[barOffset] + low[barOffset] + close[barOffset] ) / 3.0 )
+                            float barVolume    = nz(volume[barOffset], 0.0)
+                            priceSum += typicalPrice
+                            if ( barVolume > 0.0 )
+                                priceVolumeSum += ( typicalPrice * barVolume )
+                                volumeSum      += barVolume
+                        reconstructedPrice := ( volumeSum > 0.0 ) ? math.round_to_mintick(priceVolumeSum / volumeSum) : math.round_to_mintick(priceSum / float(windowBarCount))
                     else
-                        estFix := not( na(close[1]) ) ? math.round_to_mintick(close[1]) : math.round_to_mintick(close)
+                        reconstructedPrice := not( na(close[1]) ) ? math.round_to_mintick(close[1]) : math.round_to_mintick(close)
 
-                float fallbackPostFix = not( na(close[1]) ) ? math.round_to_mintick(close[1]) : math.round_to_mintick(close)
-                float initialPostFix  = not( na(estFix) )   ? estFix                           : fallbackPostFix
+                float fallbackClosePrice     = not( na(close[1]) ) ? math.round_to_mintick(close[1]) : math.round_to_mintick(close)
+                float initialSettlementPrice = not( na(reconstructedPrice) ) ? reconstructedPrice : fallbackClosePrice
 
-                curSession := SettlementSession.new(
-                    StartTime        = time,
-                    EndTime          = time,
-                    BarCount         = 0,
-                    SettleRefTime    = time,
-                    FixPrice         = initialPostFix,
-                    CapturedFixPrice = estFix,
-                    PrevFixPrice     = na,
-                    StartedAtPostFix = true,
-                    SettledAtNewDay  = false,
-                    IsHolidayHold    = false,
-                    IsInitialBar     = false,
-                    SessionHigh      = high,
-                    SessionLow       = low
+                currentSession := SettlementSession.new(
+                    StartTime                    = time,
+                    EndTime                      = time,
+                    BarCount                     = 0,
+                    DailyLookupTimestamp         = time,
+                    SettlementPrice              = initialSettlementPrice,
+                    ReconstructedSettlementPrice = reconstructedPrice,
+                    PreviousSettlementPrice      = na,
+                    StartedAtPostSettlement      = true,
+                    RolledIntoNewTradingDay      = false,
+                    IsHolidayCarryover           = false,
+                    IsFirstTrackedSession        = false,
+                    HighPrice                    = high,
+                    LowPrice                     = low
                 )
-                this.Sessions.push(curSession)
+                this.Sessions.push(currentSession)
 
                 while ( this.Sessions.size() > this.MaxStoredSessions )
                     this.Sessions.shift()
 
-            // B. New 1D Trading Day (18:00 ET on CME / RTH Open on Equities) or Initial Scoped Bar
-            else if ( na(curSession) or isNewDay )
-                if ( not( na(curSession) ) and curSession.StartedAtPostFix and not( curSession.SettledAtNewDay ) )
-                    curSession.SettleRefTime   := time
-                    curSession.SettledAtNewDay := true
+            // B. New 1D Trading Day (18:00 ET on CME / RTH Open on Equities) or First Scoped Bar
+            else if ( na(currentSession) or isNewTradingDay )
+                if ( not( na(currentSession) ) and currentSession.StartedAtPostSettlement and not( currentSession.RolledIntoNewTradingDay ) )
+                    currentSession.DailyLookupTimestamp    := time
+                    currentSession.RolledIntoNewTradingDay := true
                 else
-                    bool enoughBars = false
-                    if ( not( na(curSession) ) )
-                        enoughBars         := ( ( sessionCount > 1 ) or ( curSession.BarCount >= 2 ) )
-                        curSession.EndTime := time
+                    bool hasEnoughPriorBars = false
+                    if ( not( na(currentSession) ) )
+                        hasEnoughPriorBars     := ( ( sessionCount > 1 ) or ( currentSession.BarCount >= 2 ) )
+                        currentSession.EndTime := time
 
-                    bool prevClosedEarly = false
-                    if ( needHolidayCheck and enoughBars and ( bar_index > 0 ) and not( na(time_close[1]) ) )
-                        int prevCloseHrEt = hour(time_close[1], TIMEZONE_ET)
-                        prevClosedEarly  := ( ( prevCloseHrEt >= 12 ) and ( prevCloseHrEt <= 14 ) )
+                    bool previousSessionClosedEarly = false
+                    if ( shouldCheckEarlyCloseHoliday and hasEnoughPriorBars and ( bar_index > 0 ) and not( na(time_close[1]) ) )
+                        int previousCloseHourNewYork = hour(time_close[1], TIMEZONE_NEW_YORK)
+                        previousSessionClosedEarly  := ( ( previousCloseHourNewYork >= 12 ) and ( previousCloseHourNewYork <= 14 ) )
 
-                    float fallbackFix = ( ( bar_index > 0 ) and not( na(close[1]) ) ) ? math.round_to_mintick(close[1]) : math.round_to_mintick(close)
+                    float fallbackClosePrice = ( ( bar_index > 0 ) and not( na(close[1]) ) ) ? math.round_to_mintick(close[1]) : math.round_to_mintick(close)
 
-                    curSession := SettlementSession.new(
-                        StartTime        = time,
-                        EndTime          = time,
-                        BarCount         = 0,
-                        SettleRefTime    = time,
-                        FixPrice         = fallbackFix,
-                        CapturedFixPrice = na,
-                        PrevFixPrice     = na,
-                        StartedAtPostFix = false,
-                        SettledAtNewDay  = true,
-                        IsHolidayHold    = prevClosedEarly,
-                        IsInitialBar     = ( sessionCount == 0 ),
-                        SessionHigh      = high,
-                        SessionLow       = low
+                    currentSession := SettlementSession.new(
+                        StartTime                    = time,
+                        EndTime                      = time,
+                        BarCount                     = 0,
+                        DailyLookupTimestamp         = time,
+                        SettlementPrice              = fallbackClosePrice,
+                        ReconstructedSettlementPrice = na,
+                        PreviousSettlementPrice      = na,
+                        StartedAtPostSettlement      = false,
+                        RolledIntoNewTradingDay      = true,
+                        IsHolidayCarryover           = previousSessionClosedEarly,
+                        IsFirstTrackedSession        = ( sessionCount == 0 ),
+                        HighPrice                    = high,
+                        LowPrice                     = low
                     )
-                    this.Sessions.push(curSession)
+                    this.Sessions.push(currentSession)
 
                     while ( this.Sessions.size() > this.MaxStoredSessions )
                         this.Sessions.shift()
 
             // C. Update active session excursion
-            curSession.BarCount    += 1
-            curSession.EndTime     := time
-            curSession.SessionHigh := na(curSession.SessionHigh) ? high : math.max(curSession.SessionHigh, high)
-            curSession.SessionLow  := na(curSession.SessionLow)  ? low  : math.min(curSession.SessionLow,  low)
+            currentSession.BarCount  += 1
+            currentSession.EndTime   := time
+            currentSession.HighPrice := na(currentSession.HighPrice) ? high : math.max(currentSession.HighPrice, high)
+            currentSession.LowPrice  := na(currentSession.LowPrice)  ? low  : math.min(currentSession.LowPrice,  low)
 
             // D. Resolve Official 1D Settlement Prices on Last Bar (varip-guarded so 1D request never fires per tick)
             if ( barstate.islast )
-                if ( needDailySettle and ( not( this.HasFetchedDaily ) or ( this.LastDailyFetchRefTime != curSession.SettleRefTime ) ) )
-                    [t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, c15, c16, c17, c18, c19, c20, c21, c22, c23, c24] = request.security(
-                        this.Profile.DailyRefTicker,
+                if ( needsDailySettlementHistory and ( not( this.HasFetchedDailySettlements ) or ( this.LastFetchedDailyLookupTimestamp != currentSession.DailyLookupTimestamp ) ) )
+                    [closeTime0, closeTime1, closeTime2, closeTime3, closeTime4, closeTime5, closeTime6, closeTime7, closeTime8, closeTime9, closeTime10, closeTime11, closeTime12, closeTime13, closeTime14, closeTime15, closeTime16, closeTime17, closeTime18, closeTime19, closeTime20, closeTime21, closeTime22, closeTime23, closeTime24, closePrice0, closePrice1, closePrice2, closePrice3, closePrice4, closePrice5, closePrice6, closePrice7, closePrice8, closePrice9, closePrice10, closePrice11, closePrice12, closePrice13, closePrice14, closePrice15, closePrice16, closePrice17, closePrice18, closePrice19, closePrice20, closePrice21, closePrice22, closePrice23, closePrice24] = request.security(
+                        this.Profile.DailyReferenceTicker,
                         "1D",
                         [time_close, time_close[1], time_close[2], time_close[3], time_close[4], time_close[5], time_close[6], time_close[7], time_close[8], time_close[9], time_close[10], time_close[11], time_close[12], time_close[13], time_close[14], time_close[15], time_close[16], time_close[17], time_close[18], time_close[19], time_close[20], time_close[21], time_close[22], time_close[23], time_close[24], close, close[1], close[2], close[3], close[4], close[5], close[6], close[7], close[8], close[9], close[10], close[11], close[12], close[13], close[14], close[15], close[16], close[17], close[18], close[19], close[20], close[21], close[22], close[23], close[24]],
                         gaps                  = barmerge.gaps_off,
@@ -770,84 +748,84 @@ export method update(
                         ignore_invalid_symbol = true,
                         calc_bars_count       = 35
                     )
-                    this.CachedCloseTimes      := array.from(t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24)
-                    this.CachedCloses          := array.from(c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, c15, c16, c17, c18, c19, c20, c21, c22, c23, c24)
-                    this.HasFetchedDaily       := true
-                    this.LastDailyFetchRefTime := curSession.SettleRefTime
+                    this.CachedDailyCloseTimes           := array.from(closeTime0, closeTime1, closeTime2, closeTime3, closeTime4, closeTime5, closeTime6, closeTime7, closeTime8, closeTime9, closeTime10, closeTime11, closeTime12, closeTime13, closeTime14, closeTime15, closeTime16, closeTime17, closeTime18, closeTime19, closeTime20, closeTime21, closeTime22, closeTime23, closeTime24)
+                    this.CachedDailyClosePrices          := array.from(closePrice0, closePrice1, closePrice2, closePrice3, closePrice4, closePrice5, closePrice6, closePrice7, closePrice8, closePrice9, closePrice10, closePrice11, closePrice12, closePrice13, closePrice14, closePrice15, closePrice16, closePrice17, closePrice18, closePrice19, closePrice20, closePrice21, closePrice22, closePrice23, closePrice24)
+                    this.HasFetchedDailySettlements      := true
+                    this.LastFetchedDailyLookupTimestamp := currentSession.DailyLookupTimestamp
                     if ( barstate.ishistory )
-                        this.UnclosedHistT0 := ( not( na(t0) ) and ( t0 > this.HistCutoffCloseTime ) ) ? t0 : -1
-                        this.UnclosedHistC0 := ( this.UnclosedHistT0 > 0 ) ? math.round_to_mintick(c0) : na
+                        this.UnclosedHistoricalDailyCloseTime  := ( not( na(closeTime0) ) and ( closeTime0 > this.LastHistoricalBarCloseTime ) ) ? closeTime0 : -1
+                        this.UnclosedHistoricalDailyClosePrice := ( this.UnclosedHistoricalDailyCloseTime > 0 ) ? math.round_to_mintick(closePrice0) : na
 
-                int   latestRefCloseTs = ( this.CachedCloseTimes.size() > 0 ) ? this.CachedCloseTimes.get(0) : na
-                float latestRefClosePx = ( this.CachedCloses.size() > 0 )     ? this.CachedCloses.get(0)     : na
-                int   chart1DCloseTs   = nz(time_close("1D"))
-                bool  isRefLagging1D   = ( not( this.Profile.UsesOfficialRthCls ) and ( timeframe.isintraday or timeframe.isdaily ) and not( na(latestRefCloseTs) ) and ( latestRefCloseTs < chart1DCloseTs ) )
-                bool  isReplayStep     = ( not( barstate.ishistory ) and ( isRefLagging1D or ( ( timenow - nz(time_close, time) ) > 3600000 ) ) )
+                int   latestDailyCloseTime  = ( this.CachedDailyCloseTimes.size() > 0 )  ? this.CachedDailyCloseTimes.get(0)  : na
+                float latestDailyClosePrice = ( this.CachedDailyClosePrices.size() > 0 ) ? this.CachedDailyClosePrices.get(0) : na
+                int   chartDailyCloseTime   = nz(time_close("1D"))
+                bool  isDailyFeedLagging    = ( not( this.Profile.UsesRegularSessionClose ) and ( timeframe.isintraday or timeframe.isdaily ) and not( na(latestDailyCloseTime) ) and ( latestDailyCloseTime < chartDailyCloseTime ) )
+                bool  isBarReplayActive     = ( not( barstate.ishistory ) and ( isDailyFeedLagging or ( ( timenow - nz(time_close, time) ) > 3600000 ) ) )
 
-                int invalidCloseTime = -1
-                if ( ( this.UnclosedHistT0 > 0 ) and ( latestRefCloseTs == this.UnclosedHistT0 ) )
-                    if ( not( this.Profile.UsesOfficialRthCls ) )
-                        invalidCloseTime := this.UnclosedHistT0
-                    else if ( isReplayStep or ( not( na(latestRefClosePx) ) and ( math.round_to_mintick(latestRefClosePx) == this.UnclosedHistC0 ) and ( last_bar_time > this.UnclosedHistT0 ) ) )
-                        invalidCloseTime := this.UnclosedHistT0
+                int excludedCloseTimestamp = -1
+                if ( ( this.UnclosedHistoricalDailyCloseTime > 0 ) and ( latestDailyCloseTime == this.UnclosedHistoricalDailyCloseTime ) )
+                    if ( not( this.Profile.UsesRegularSessionClose ) )
+                        excludedCloseTimestamp := this.UnclosedHistoricalDailyCloseTime
+                    else if ( isBarReplayActive or ( not( na(latestDailyClosePrice) ) and ( math.round_to_mintick(latestDailyClosePrice) == this.UnclosedHistoricalDailyClosePrice ) and ( last_bar_time > this.UnclosedHistoricalDailyCloseTime ) ) )
+                        excludedCloseTimestamp := this.UnclosedHistoricalDailyCloseTime
 
                 int totalSessions = this.Sessions.size()
-                for idx = 0 to ( totalSessions - 1 )
-                    SettlementSession c   = this.Sessions.get(idx)
-                    bool              cur = ( idx == ( totalSessions - 1 ) )
-                    float             prv = ( idx > 0 ) ? this.Sessions.get(idx - 1).FixPrice : na
-                    c.PrevFixPrice       := prv
+                for sessionIndex = 0 to ( totalSessions - 1 )
+                    SettlementSession sessionItem             = this.Sessions.get(sessionIndex)
+                    bool              isCurrentSession        = ( sessionIndex == ( totalSessions - 1 ) )
+                    float             previousSettlementPrice = ( sessionIndex > 0 ) ? this.Sessions.get(sessionIndex - 1).SettlementPrice : na
+                    sessionItem.PreviousSettlementPrice      := previousSettlementPrice
 
-                    if ( cur and customActive )
-                        c.FixPrice := customFixRounded
-                    else if ( c.IsHolidayHold and not( na(prv) ) )
-                        c.FixPrice := prv
-                    else if ( c.SettledAtNewDay )
-                        int minCloseTs = c.StartedAtPostFix ? c.StartTime : ( ( ( idx > 0 ) and not( this.Sessions.get(idx - 1).IsInitialBar ) ) ? ( this.Sessions.get(idx - 1).StartTime + 1 ) : 0 )
-                        [matchedFix, matchedCloseTs] = resolveDailyFixForTimestamp(this.CachedCloseTimes, this.CachedCloses, c.SettleRefTime, minCloseTs, invalidCloseTime)
-                        bool preferCapturedInReplay  = ( isReplayStep and this.Profile.UsesOfficialSettle and not( na(c.CapturedFixPrice) ) and not( na(matchedCloseTs) ) and ( matchedCloseTs > this.HistCutoffCloseTime ) )
-                        if ( preferCapturedInReplay )
-                            c.FixPrice := c.CapturedFixPrice
-                        else if ( not( na(matchedFix) ) )
-                            c.FixPrice := matchedFix
-                        else if ( not( na(c.CapturedFixPrice) ) )
-                            c.FixPrice := c.CapturedFixPrice
+                    if ( isCurrentSession and isCustomSettlementActive )
+                        sessionItem.SettlementPrice := roundedCustomSettlement
+                    else if ( sessionItem.IsHolidayCarryover and not( na(previousSettlementPrice) ) )
+                        sessionItem.SettlementPrice := previousSettlementPrice
+                    else if ( sessionItem.RolledIntoNewTradingDay )
+                        int minimumCloseTimestamp = sessionItem.StartedAtPostSettlement ? sessionItem.StartTime : ( ( ( sessionIndex > 0 ) and not( this.Sessions.get(sessionIndex - 1).IsFirstTrackedSession ) ) ? ( this.Sessions.get(sessionIndex - 1).StartTime + 1 ) : 0 )
+                        [matchedSettlementPrice, matchedCloseTimestamp] = resolveDailySettlementForTimestamp(this.CachedDailyCloseTimes, this.CachedDailyClosePrices, sessionItem.DailyLookupTimestamp, minimumCloseTimestamp, excludedCloseTimestamp)
+                        bool preferReconstructedInReplay = ( isBarReplayActive and this.Profile.UsesOfficialExchangeSettlement and not( na(sessionItem.ReconstructedSettlementPrice) ) and not( na(matchedCloseTimestamp) ) and ( matchedCloseTimestamp > this.LastHistoricalBarCloseTime ) )
+                        if ( preferReconstructedInReplay )
+                            sessionItem.SettlementPrice := sessionItem.ReconstructedSettlementPrice
+                        else if ( not( na(matchedSettlementPrice) ) )
+                            sessionItem.SettlementPrice := matchedSettlementPrice
+                        else if ( not( na(sessionItem.ReconstructedSettlementPrice) ) )
+                            sessionItem.SettlementPrice := sessionItem.ReconstructedSettlementPrice
                     else
-                        if ( this.Profile.UsesOfficialRthCls )
-                            [rthFix, rthCloseTs] = resolveDailyFixForTimestamp(this.CachedCloseTimes, this.CachedCloses, c.SettleRefTime, c.StartTime, invalidCloseTime)
-                            if ( not( na(rthFix) ) and not( na(rthCloseTs) ) and ( ( c.SettleRefTime - rthCloseTs ) < 14400000 ) )
-                                c.FixPrice := rthFix
-                            else if ( not( na(c.CapturedFixPrice) ) )
-                                c.FixPrice := c.CapturedFixPrice
-                        else if ( not( na(c.CapturedFixPrice) ) )
-                            c.FixPrice := c.CapturedFixPrice
+                        if ( this.Profile.UsesRegularSessionClose )
+                            [regularClosePrice, regularCloseTimestamp] = resolveDailySettlementForTimestamp(this.CachedDailyCloseTimes, this.CachedDailyClosePrices, sessionItem.DailyLookupTimestamp, sessionItem.StartTime, excludedCloseTimestamp)
+                            if ( not( na(regularClosePrice) ) and not( na(regularCloseTimestamp) ) and ( ( sessionItem.DailyLookupTimestamp - regularCloseTimestamp ) < 14400000 ) )
+                                sessionItem.SettlementPrice := regularClosePrice
+                            else if ( not( na(sessionItem.ReconstructedSettlementPrice) ) )
+                                sessionItem.SettlementPrice := sessionItem.ReconstructedSettlementPrice
+                        else if ( not( na(sessionItem.ReconstructedSettlementPrice) ) )
+                            sessionItem.SettlementPrice := sessionItem.ReconstructedSettlementPrice
 
-    else if ( inLookbackScope and not( timeframe.isintraday ) )
-        float htfFix = customActive ? customFixRounded : ( ( ( bar_index > 0 ) and not( na(close[1]) ) ) ? math.round_to_mintick(close[1]) : math.round_to_mintick(close) )
+    else if ( isInLookbackWindow and not( timeframe.isintraday ) )
+        float higherTimeFrameSettlementPrice = isCustomSettlementActive ? roundedCustomSettlement : ( ( ( bar_index > 0 ) and not( na(close[1]) ) ) ? math.round_to_mintick(close[1]) : math.round_to_mintick(close) )
         if ( this.Sessions.size() == 0 )
             this.Sessions.push(SettlementSession.new(
-                StartTime        = time,
-                EndTime          = time,
-                BarCount         = 1,
-                SettleRefTime    = time,
-                FixPrice         = htfFix,
-                CapturedFixPrice = htfFix,
-                PrevFixPrice     = na,
-                StartedAtPostFix = false,
-                SettledAtNewDay  = true,
-                IsHolidayHold    = false,
-                IsInitialBar     = true,
-                SessionHigh      = high,
-                SessionLow       = low
+                StartTime                    = time,
+                EndTime                      = time,
+                BarCount                     = 1,
+                DailyLookupTimestamp         = time,
+                SettlementPrice              = higherTimeFrameSettlementPrice,
+                ReconstructedSettlementPrice = higherTimeFrameSettlementPrice,
+                PreviousSettlementPrice      = na,
+                StartedAtPostSettlement      = false,
+                RolledIntoNewTradingDay      = true,
+                IsHolidayCarryover           = false,
+                IsFirstTrackedSession        = true,
+                HighPrice                    = high,
+                LowPrice                     = low
             ))
         else
-            SettlementSession htfCur = this.Sessions.get(this.Sessions.size() - 1)
-            htfCur.StartTime        := time
-            htfCur.EndTime          := time
-            htfCur.BarCount         += 1
-            htfCur.SettleRefTime    := time
-            htfCur.FixPrice         := htfFix
-            htfCur.SessionHigh      := high
-            htfCur.SessionLow       := low
+            SettlementSession activeHigherTimeFrameSession    = this.Sessions.get(this.Sessions.size() - 1)
+            activeHigherTimeFrameSession.StartTime            := time
+            activeHigherTimeFrameSession.EndTime              := time
+            activeHigherTimeFrameSession.BarCount             += 1
+            activeHigherTimeFrameSession.DailyLookupTimestamp := time
+            activeHigherTimeFrameSession.SettlementPrice      := higherTimeFrameSettlementPrice
+            activeHigherTimeFrameSession.HighPrice            := high
+            activeHigherTimeFrameSession.LowPrice             := low
 
     true
