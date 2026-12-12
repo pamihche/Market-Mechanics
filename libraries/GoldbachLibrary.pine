@@ -1,0 +1,2261 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © PaMihChe
+
+//@version=6
+library("GoldbachLibrary", overlay = true)
+
+import MihChe/HelperLibrary/1    as HelperLib
+import MihChe/AssetLibrary/2     as AssetLib
+import MihChe/TimeFrameLibrary/1 as TimeFrameLib
+import MihChe/CandleLibrary/1    as CandleLib
+import MihChe/SwingLibrary/1     as SwingLib
+
+
+//====================================================================
+// INTERNAL MODULE CACHED SCALARS
+//====================================================================
+
+var int CURRENT_TIMEFRAME_IN_SECONDS = nz(timeframe.in_seconds(timeframe.period), 86400)
+var int CURRENT_TIMEFRAME_IN_MILLISECONDS  = ( CURRENT_TIMEFRAME_IN_SECONDS * 1000 )
+
+
+//====================================================================
+// EXPORTED ENUMS
+//====================================================================
+
+export enum DealingRangeMode
+    DynamicSettlement = "Dynamic Settlement (EQ)"
+    FixedBase0        = "Fixed Base-0 (ODR)"
+
+
+export enum Po3SizeMode
+    AutoWeekly = "Auto (Weekly AWR)"
+    AutoDaily  = "Auto (Daily ADR)"
+    Po3_3      = "3"
+    Po3_9      = "9"
+    Po3_27     = "27"
+    Po3_81     = "81"
+    Po3_243    = "243"
+    Po3_729    = "729"
+    Po3_2187   = "2187"
+    Po3_6561   = "6561"
+    Po3_19683  = "19683"
+    Po3_59049  = "59049"
+    Po3_177147 = "177147"
+    Po3_531441 = "531441"
+
+
+export enum PartitionShiftMode
+    None      = "None"
+    HalfUp    = "+1/2 PO3 Shift"
+    HalfDown  = "-1/2 PO3 Shift"
+    HiddenMid = "Hidden Mid ((PO3 + Next)/2)"
+
+
+export enum ScaleMode
+    Auto          = "Auto"
+    Scale_1       = "1 (Integer)"
+    Scale_10      = "10"
+    Scale_100     = "100 (JPY / DXY)"
+    Scale_1000    = "1000"
+    Scale_10000   = "10000 (FX Pips)"
+    Scale_1000000 = "1000000 (6J)"
+
+
+export enum AlgoFilterMode
+    AllCore = "All Core Levels"
+    Algo1   = "Algo 1 (MMxM)"
+    Algo2   = "Algo 2 (Trending)"
+
+
+export enum AmdAnchorMode
+    Cls1400    = "CLS Daily (14:00 ET)"
+    Globex1800 = "Globex Open (18:00 ET)"
+    Index1845  = "Indices Cycle (18:45 ET)"
+    Settle1600 = "US Settlement (16:00 ET)"
+    Custom     = "Custom (HH:MM ET)"
+
+
+export enum FractalAmdTarget
+    Off          = "Off"
+    ActivePhase  = "Active Phase"
+    Manipulation = "Manipulation (M)"
+    Distribution = "Distribution (D1 + D2)"
+
+
+export enum LineStyleType
+    Solid  = "Solid"
+    Dashed = "Dashed"
+    Dotted = "Dotted"
+
+
+export enum TableTheme
+    Light = "Light"
+    Dark  = "Dark"
+
+
+enum LevelCategory
+    RangeBound
+    Equilibrium
+    CoreGb
+    NonGb
+    ErdStopRun
+    MidCe
+    InverseGb
+    StdvPo3
+    FractalGdr
+
+
+export method toLineStyle(LineStyleType this) =>
+    switch this
+        LineStyleType.Solid  => line.style_solid
+        LineStyleType.Dashed => line.style_dashed
+        =>                      line.style_dotted
+
+
+//====================================================================
+// INTERNAL HELPER TYPES
+//====================================================================
+
+type PartitionRange
+    int   KeyTime   = 0
+    int   StartTime = 0
+    int   EndTime   = 0
+    float LowPrice  = na
+    float HighPrice = na
+    float EqPrice   = na
+    bool  IsCurrent = false
+
+
+type LevelSpec
+    float         Price     = na
+    float         Ratio     = 0.0
+    string        Tag       = ""
+    LevelCategory Category  = LevelCategory.CoreGb
+    color         LineColor = na
+    string        LineStyle = line.style_solid
+    int           LineWidth = 1
+    bool          ShowLabel = true
+
+
+//====================================================================
+// EXPORTED SETTINGS, STATE & DRAWING TYPES
+//====================================================================
+
+export type Settings
+    // 1. Dealing Range & PO3
+    DealingRangeMode   RangeMode            = DealingRangeMode.DynamicSettlement
+    Po3SizeMode        Po3Mode              = Po3SizeMode.AutoWeekly
+    PartitionShiftMode ShiftMode            = PartitionShiftMode.None
+    ScaleMode          PriceScaleMode       = ScaleMode.Auto
+    bool               HasCustomSettlement  = false
+    float              CustomSettlement     = 0.0
+    bool               HoldEarlyCloseSettle = true
+    int                SessionsToShow       = 2
+    bool               ShowHistInnerLevels  = false
+
+    // 2. Goldbach Partitions & Overlays
+    bool               ShowMainGrid         = true
+    AlgoFilterMode     AlgoMode             = AlgoFilterMode.AllCore
+    bool               ShowNonGbLevels      = true
+    bool               ShowErdLevels        = true
+    bool               ShowCeLevels         = false
+    bool               ShowInverseLevels    = false
+    bool               ShowStdvLevels       = false
+    bool               ShowZoneShading      = true
+    bool               ShowFractalGdr       = false
+    color              BoundColor           = #2962FFFF
+    LineStyleType      BoundStyle           = LineStyleType.Solid
+    color              EqColor              = #F23645FF
+    LineStyleType      EqStyle              = LineStyleType.Solid
+    color              CoreGbColor          = #475569FF
+    LineStyleType      CoreGbStyle          = LineStyleType.Solid
+    color              NonGbColor           = #089981FF
+    LineStyleType      NonGbStyle           = LineStyleType.Dashed
+    color              ErdColor             = #FF9800FF
+    LineStyleType      ErdStyle             = LineStyleType.Dashed
+    color              AuxLevelColor        = #787B86CC
+    LineStyleType      AuxLevelStyle        = LineStyleType.Dotted
+    color              FractalGdrColor      = #9C27B0CC
+    LineStyleType      FractalGdrStyle      = LineStyleType.Dotted
+    color              ObZoneFillColor      = #2962FF14
+
+    // 3. HIPPO & PO3 Microstructure
+    bool               ShowHippos           = true
+    int                MaxHippos            = 5
+    color              BullHippoColor       = #089981FF
+    color              BearHippoColor       = #F23645FF
+    bool               HippoDistanceFilter  = true
+    float              HippoAtrMultiplier   = 3.0
+    bool               ShowPo3Liquidity     = true
+    int                MaxPo3Liquidity      = 4
+    bool               ShowPo3StopRuns      = true
+    bool               ShowPo3Wicks         = false
+    int                MaxPo3Events         = 10
+    float              Po3TolerancePct      = 18.0
+
+    // 4. Time Cycles (ET Exclusively)
+    bool               ShowAmdCycles        = true
+    AmdAnchorMode      AmdAnchor            = AmdAnchorMode.Cls1400
+    int                CustomAmdHourEt      = 18
+    int                CustomAmdMinEt       = 0
+    int                AmdDaysToShow        = 2
+    FractalAmdTarget   FractalAmd           = FractalAmdTarget.Off
+    color              AmdAccumColor        = #64748B22
+    color              AmdManipColor        = #F59E0B26
+    color              AmdDist1Color        = #10B98120
+    color              AmdDist2Color        = #3B82F620
+    bool               ShowGbtSwings        = true
+    bool               IncludeNonGbInGbt    = true
+    bool               GbtPlusMinus1Min     = true
+    bool               GbtAdjacentSwingBar  = true
+    int                MaxGbtMarkers        = 16
+    color              BullGbtColor         = #089981FF
+    color              BearGbtColor         = #F23645FF
+    color              RealGridColor        = #D97706FF
+    bool               ShowLookback9n       = true
+    int                MaxLookbackMonths    = 8
+    bool               ShowCastForward10Pct = false
+    color              LookbackColor        = #6366F1CC
+
+    // 5. Labels & Info Table
+    bool               ShowRightLabels      = true
+    int                RightOffsetBars      = 3
+    bool               ShowInfoTable        = true
+    string             TablePosition        = "Bottom Right"
+    TableTheme         Theme                = TableTheme.Light
+
+
+export type Po3Hierarchy
+    int   Po3Index       = 4
+    float Po3Number      = 243.0
+    float EffectivePo3   = 243.0
+    float Po3Plus1       = 729.0
+    float Po3Minus1      = 81.0
+    float Po3Minus2      = 27.0
+    float Po3Minus3      = 9.0
+    float Po3Minus4      = 3.0
+    float PriceScale     = 1.0
+    float RangeSpanPrice = 243.0
+
+
+export type HippoZone
+    varip bool   IsBullish          = true
+    varip int    OpenTime           = 0
+    varip int    LeftEdgeTime       = 0
+    varip int    BarIndex           = 0
+    varip float  TopPrice           = 0.0
+    varip float  BottomPrice        = 0.0
+    varip float  SensitivePrice     = 0.0
+    varip float  OuterFvgGuardPrice = 0.0
+    varip string ConfluenceTag      = ""
+    varip bool   IsReversed         = false
+    varip int    ReversedAtOpenTime = 0
+    varip int    ReversedAtBarIndex = 0
+
+
+export type Po3Event
+    varip int    EventTime = 0
+    varip int    BarIndex  = 0
+    varip float  Price     = 0.0
+    varip bool   IsBullish = true
+    varip bool   IsStopRun = true
+    varip string Tag       = ""
+
+
+export type GbtSwingEvent
+    varip int    OpenTime   = 0
+    varip int    BarIndex   = 0
+    varip float  Price      = 0.0
+    varip bool   IsSwingLow = true
+    varip int    GbtSum     = 0
+    varip bool   IsRealGrid = false
+    varip string Tag        = ""
+
+
+export type AmdCycle
+    varip int   StartTime  = 0
+    varip int   AEndTime   = 0
+    varip int   MEndTime   = 0
+    varip int   D1EndTime  = 0
+    varip int   EndTime    = 0
+    varip int   ALastTime  = 0
+    varip int   MLastTime  = 0
+    varip int   D1LastTime = 0
+    varip int   D2LastTime = 0
+    varip float AHigh      = na
+    varip float ALow       = na
+    varip float MHigh      = na
+    varip float MLow       = na
+    varip float D1High     = na
+    varip float D1Low      = na
+    varip float D2High     = na
+    varip float D2Low      = na
+
+
+export type LookbackCycle
+    varip int   MonthKey        = 0
+    varip int   StartTime       = 0
+    varip int   EndTime         = 0
+    varip int   PartitionNumber = 18
+    varip float OpenPrice       = na
+    varip float PrevOpenPrice   = na
+    varip int   TradingDayCount = 0
+    varip int   Gbt11Time       = 0
+    varip int   Day3Time        = 0
+    varip int   Day11Time       = 0
+    varip int   Day17Time       = 0
+
+
+export type LevelDrawing
+    line   Line      = na
+    label  Label     = na
+    int    LastX1    = 0
+    int    LastX2    = 0
+    float  LastPrice = na
+    color  LastColor = na
+    string LastStyle = ""
+    int    LastWidth = 0
+    string LastTag   = ""
+
+
+export type ZoneBoxDrawing
+    box   Box     = na
+    int   LastX1  = 0
+    int   LastX2  = 0
+    float LastTop = na
+    float LastBot = na
+    color LastBg  = na
+
+
+export type RangeGridDrawings
+    array<LevelDrawing>   LevelDrawings = na
+    array<ZoneBoxDrawing> ZoneDrawings  = na
+
+
+export type HippoDrawing
+    line     TopLine       = na
+    line     BottomLine    = na
+    linefill Fill          = na
+    line     SensitiveLine = na
+    line     RevTopLine    = na
+    line     RevBottomLine = na
+    linefill RevFill       = na
+    label    Label         = na
+    int      LastRight     = 0
+    bool     LastReversed  = false
+
+
+export type LiquidityRayDrawing
+    line  Line  = na
+    label Label = na
+
+
+export type AmdCycleDrawing
+    box   ABox    = na
+    box   MBox    = na
+    box   D1Box   = na
+    box   D2Box   = na
+    label ALabel  = na
+    label MLabel  = na
+    label D1Label = na
+    label D2Label = na
+
+
+export type LookbackDrawing
+    line  StartLine   = na
+    label StartLabel  = na
+    line  CastTopLine = na
+    line  CastBotLine = na
+    label Gbt11Label  = na
+    label Day11Label  = na
+    label Day17Label  = na
+
+
+export type GoldbachEngine
+    Settings                    Settings              = na
+    AssetLib.SettlementTracker  SettlementTracker     = na
+    Po3Hierarchy                Hierarchy             = na
+
+    // Preallocated Zero-Allocation Static Ladders
+    array<float>                Po3Powers             = na
+    array<float>                LogPo3Powers          = na
+    array<float>                CoreRatios            = na
+    array<string>               CoreTags              = na
+    array<int>                  CoreAlgoFlags         = na
+    array<float>                NonGbRatios           = na
+    array<string>               NonGbTags             = na
+    array<float>                InverseRatios         = na
+    array<string>               InverseTags           = na
+    array<float>                CeBaseCoreOnly        = na
+    array<float>                CeBaseWithNonGb       = na
+    array<float>                FullLadderWithNonGb   = na
+    map<int, int>               CoreGbtSumsMap        = na
+    map<int, int>               NonGbGbtSumsMap       = na
+
+    // Precomputed Integer Timestamp Cutoffs (O(1) History Gating)
+    int                         AdrCutoffTs           = 0
+    int                         MicroCutoffTs         = 0
+    int                         AmdCutoffTs           = 0
+    int                         FirstScopedTime       = 0
+    bool                        HierarchyDirty        = true
+
+    // Rolling ADR / AWR Range Trackers
+    varip int                   CurrDayKey            = 0
+    varip float                 CurrDayHigh           = na
+    varip float                 CurrDayLow            = na
+    varip array<float>          CompletedDailyRanges  = na
+    varip int                   CurrWeekKey           = 0
+    varip float                 CurrWeekHigh          = na
+    varip float                 CurrWeekLow           = na
+    varip array<float>          CompletedWeeklyRanges = na
+
+    // Lightweight 4-Candle Sliding Window & Swing Holders
+    varip SwingLib.SwingsHolder SwingHighHolder       = na
+    varip SwingLib.SwingsHolder SwingLowHolder        = na
+    varip CandleLib.Candle      Prev2Candle           = na
+    varip CandleLib.Candle      Prev1Candle           = na
+    varip CandleLib.Candle      LastCandle            = na
+    varip int                   LastProcessedOpenTime = 0
+    varip float                 CurrentAtr            = 0.0
+
+    // Microstructure & Time-Cycle Collections
+    varip map<int, HippoZone>   HipposMap             = na
+    varip array<Po3Event>       Po3Events             = na
+    varip array<GbtSwingEvent>  GbtEvents             = na
+    varip array<AmdCycle>       AmdCycles             = na
+    varip int                   ActiveAmdEndTime      = 0
+    varip array<LookbackCycle>  LookbackCycles        = na
+    varip int                   LastLookbackDayTs     = 0
+
+    // Drawing Pools (Updated Strictly on barstate.islast With Dirty-Checking)
+    map<int, RangeGridDrawings> GridDrawingsMap       = na
+    RangeGridDrawings           FractalGdrDrawings    = na
+    map<int, HippoDrawing>      HippoDrawingsMap      = na
+    array<LiquidityRayDrawing>  LiqRayDrawings        = na
+    array<label>                Po3EventLabels        = na
+    array<label>                GbtEventLabels        = na
+    map<int, AmdCycleDrawing>   AmdDrawingsMap        = na
+    array<LevelDrawing>         FractalAmdDrawings    = na
+    map<int, LookbackDrawing>   LookbackDrawingsMap   = na
+    table                       InfoTable             = na
+    string                      LastTablePos          = ""
+
+
+//====================================================================
+// DRAWING CLEANUP METHODS
+//====================================================================
+
+method clear(LevelDrawing this) =>
+    if ( not( na(this.Line) ) )
+        this.Line.delete()
+        this.Line := na
+    if ( not( na(this.Label) ) )
+        this.Label.delete()
+        this.Label := na
+    this.LastX1    := 0
+    this.LastX2    := 0
+    this.LastPrice := na
+    this.LastTag   := ""
+    true
+
+
+method clear(ZoneBoxDrawing this) =>
+    if ( not( na(this.Box) ) )
+        this.Box.delete()
+        this.Box := na
+    this.LastX1  := 0
+    this.LastX2  := 0
+    this.LastTop := na
+    this.LastBot := na
+    true
+
+
+method clear(RangeGridDrawings this) =>
+    if ( not( na(this.LevelDrawings) ) )
+        for d in this.LevelDrawings
+            d.clear()
+        this.LevelDrawings.clear()
+    if ( not( na(this.ZoneDrawings) ) )
+        for z in this.ZoneDrawings
+            z.clear()
+        this.ZoneDrawings.clear()
+    true
+
+
+method clear(HippoDrawing this) =>
+    linefill.delete(this.Fill)
+    linefill.delete(this.RevFill)
+    line.delete(this.TopLine)
+    line.delete(this.BottomLine)
+    line.delete(this.SensitiveLine)
+    line.delete(this.RevTopLine)
+    line.delete(this.RevBottomLine)
+    label.delete(this.Label)
+    this.Fill          := na
+    this.RevFill       := na
+    this.TopLine       := na
+    this.BottomLine    := na
+    this.SensitiveLine := na
+    this.RevTopLine    := na
+    this.RevBottomLine := na
+    this.Label         := na
+    this.LastRight     := 0
+    this.LastReversed  := false
+    true
+
+
+method clear(LiquidityRayDrawing this) =>
+    line.delete(this.Line)
+    label.delete(this.Label)
+    this.Line  := na
+    this.Label := na
+    true
+
+
+method clear(AmdCycleDrawing this) =>
+    box.delete(this.ABox)
+    box.delete(this.MBox)
+    box.delete(this.D1Box)
+    box.delete(this.D2Box)
+    label.delete(this.ALabel)
+    label.delete(this.MLabel)
+    label.delete(this.D1Label)
+    label.delete(this.D2Label)
+    this.ABox    := na
+    this.MBox    := na
+    this.D1Box   := na
+    this.D2Box   := na
+    this.ALabel  := na
+    this.MLabel  := na
+    this.D1Label := na
+    this.D2Label := na
+    true
+
+
+method clear(LookbackDrawing this) =>
+    line.delete(this.StartLine)
+    label.delete(this.StartLabel)
+    line.delete(this.CastTopLine)
+    line.delete(this.CastBotLine)
+    label.delete(this.Gbt11Label)
+    label.delete(this.Day11Label)
+    label.delete(this.Day17Label)
+    this.StartLine   := na
+    this.StartLabel  := na
+    this.CastTopLine := na
+    this.CastBotLine := na
+    this.Gbt11Label  := na
+    this.Day11Label  := na
+    this.Day17Label  := na
+    true
+
+
+export method clearAllDrawings(GoldbachEngine this) =>
+    if ( not( na(this.GridDrawingsMap) ) )
+        for [_, gd] in this.GridDrawingsMap
+            if ( not( na(gd) ) )
+                gd.clear()
+        this.GridDrawingsMap.clear()
+
+    if ( not( na(this.FractalGdrDrawings) ) )
+        this.FractalGdrDrawings.clear()
+
+    if ( not( na(this.HippoDrawingsMap) ) )
+        for [_, hd] in this.HippoDrawingsMap
+            if ( not( na(hd) ) )
+                hd.clear()
+        this.HippoDrawingsMap.clear()
+
+    if ( not( na(this.LiqRayDrawings) ) )
+        for lr in this.LiqRayDrawings
+            lr.clear()
+        this.LiqRayDrawings.clear()
+
+    if ( not( na(this.Po3EventLabels) ) )
+        for lbl in this.Po3EventLabels
+            label.delete(lbl)
+        this.Po3EventLabels.clear()
+
+    if ( not( na(this.GbtEventLabels) ) )
+        for lbl in this.GbtEventLabels
+            label.delete(lbl)
+        this.GbtEventLabels.clear()
+
+    if ( not( na(this.AmdDrawingsMap) ) )
+        for [_, ad] in this.AmdDrawingsMap
+            if ( not( na(ad) ) )
+                ad.clear()
+        this.AmdDrawingsMap.clear()
+
+    if ( not( na(this.FractalAmdDrawings) ) )
+        for fd in this.FractalAmdDrawings
+            fd.clear()
+        this.FractalAmdDrawings.clear()
+
+    if ( not( na(this.LookbackDrawingsMap) ) )
+        for [_, ld] in this.LookbackDrawingsMap
+            if ( not( na(ld) ) )
+                ld.clear()
+        this.LookbackDrawingsMap.clear()
+
+    if ( not( na(this.InfoTable) ) )
+        this.InfoTable.delete()
+        this.InfoTable := na
+
+    true
+
+
+//====================================================================
+// ENGINE & SETTINGS CONSTRUCTORS
+//====================================================================
+
+export getSettingsInstance() =>
+    Settings.new()
+
+
+export getEngineInstance(Settings settings = na) =>
+    Settings resolved = na(settings) ? Settings.new() : settings
+
+    array<float> po3Powers = array.from(3.0, 9.0, 27.0, 81.0, 243.0, 729.0, 2187.0, 6561.0, 19683.0, 59049.0, 177147.0, 531441.0)
+    array<float> logPowers = array.new<float>()
+    for p in po3Powers
+        logPowers.push(math.log(p))
+
+    // CoreAlgoFlags: 1 = Algo1 (MMxM), 2 = Algo2 (Trending), 3 = Both, 0 = EQ Center
+    array<float>  coreRatios = array.from(0.00, 0.03, 0.11, 0.17, 0.29, 0.41, 0.47, 0.50, 0.53, 0.59, 0.71, 0.83, 0.89, 0.97, 1.00)
+    array<string> coreTags   = array.from("0% HL", "3% RB", "11% OB", "17% FVG", "29% LV", "41% BR", "47% MB", "50% EQ", "53% MB", "59% BR", "71% LV", "83% FVG", "89% OB", "97% RB", "100% HL")
+    array<int>    coreAlgos  = array.from(1, 3, 3, 3, 3, 3, 2, 0, 2, 3, 3, 3, 3, 3, 1)
+
+    array<float>  nonGbRatios = array.from(0.23, 0.35, 0.65, 0.77)
+    array<string> nonGbTags   = array.from("23% NGB", "35% NGB", "65% NGB", "77% NGB")
+
+    array<float>  invRatios = array.from(0.14, 0.32, 0.38, 0.56, 0.74, 0.79, 0.92, 0.95, 0.98)
+    array<string> invTags   = array.from("14% INV", "32% INV", "38% INV", "56% INV", "74% INV", "79% INV", "92% INV", "95% INV", "98% INV")
+
+    array<float> ceCoreOnly  = array.from(0.00, 0.03, 0.11, 0.17, 0.29, 0.41, 0.47, 0.53, 0.59, 0.71, 0.83, 0.89, 0.97, 1.00)
+    array<float> ceWithNonGb = array.from(0.00, 0.03, 0.11, 0.17, 0.23, 0.29, 0.35, 0.41, 0.47, 0.53, 0.59, 0.65, 0.71, 0.77, 0.83, 0.89, 0.97, 1.00)
+    array<float> fullLadder  = array.from(0.00, 0.03, 0.11, 0.17, 0.23, 0.29, 0.35, 0.41, 0.47, 0.50, 0.53, 0.59, 0.65, 0.71, 0.77, 0.83, 0.89, 0.97, 1.00)
+
+    map<int, int> coreGbtMap = map.new<int, int>()
+    for v in array.from(0, 3, 11, 17, 29, 41, 47, 53, 59, 71, 83)
+        coreGbtMap.put(v, 1)
+
+    map<int, int> nonGbGbtMap = map.new<int, int>()
+    for v in array.from(23, 35, 65, 77)
+        nonGbGbtMap.put(v, 1)
+
+    int microCalDays = switch
+        ( CURRENT_TIMEFRAME_IN_SECONDS <= 300 )   => 10
+        ( CURRENT_TIMEFRAME_IN_SECONDS <= 1800 )  => 24
+        ( CURRENT_TIMEFRAME_IN_SECONDS <= 14400 ) => 75
+        =>                           550
+
+    int adrCutoff   = math.max(0, last_bar_time - ( 45 * 86400000 ))
+    int microCutoff = math.max(0, last_bar_time - ( microCalDays * 86400000 ))
+    int amdCutoff   = math.max(0, last_bar_time - ( 10 * 86400000 ))
+
+    SwingLib.SwingsStorage swingsStorage = SwingLib.getStorageInstance()
+    int swingHighKey = HelperLib.getCompositeIntKey(SwingLib.SwingType.SwingHigh.toIntType(), 0, CURRENT_TIMEFRAME_IN_SECONDS)
+    int swingLowKey  = HelperLib.getCompositeIntKey(SwingLib.SwingType.SwingLow.toIntType(),  0, CURRENT_TIMEFRAME_IN_SECONDS)
+
+    GoldbachEngine.new(
+        Settings              = resolved,
+        SettlementTracker     = AssetLib.getSettlementTrackerInstance(20),
+        Hierarchy             = Po3Hierarchy.new(),
+        Po3Powers             = po3Powers,
+        LogPo3Powers          = logPowers,
+        CoreRatios            = coreRatios,
+        CoreTags              = coreTags,
+        CoreAlgoFlags         = coreAlgos,
+        NonGbRatios           = nonGbRatios,
+        NonGbTags             = nonGbTags,
+        InverseRatios         = invRatios,
+        InverseTags           = invTags,
+        CeBaseCoreOnly        = ceCoreOnly,
+        CeBaseWithNonGb       = ceWithNonGb,
+        FullLadderWithNonGb   = fullLadder,
+        CoreGbtSumsMap        = coreGbtMap,
+        NonGbGbtSumsMap       = nonGbGbtMap,
+        AdrCutoffTs           = adrCutoff,
+        MicroCutoffTs         = microCutoff,
+        AmdCutoffTs           = amdCutoff,
+        HierarchyDirty        = true,
+        CompletedDailyRanges  = array.new<float>(),
+        CompletedWeeklyRanges = array.new<float>(),
+        SwingHighHolder       = swingsStorage.getSwingsHolder(swingHighKey, maxSizeIfCreate = 50),
+        SwingLowHolder        = swingsStorage.getSwingsHolder(swingLowKey,  maxSizeIfCreate = 50),
+        HipposMap             = map.new<int, HippoZone>(),
+        Po3Events             = array.new<Po3Event>(),
+        GbtEvents             = array.new<GbtSwingEvent>(),
+        AmdCycles             = array.new<AmdCycle>(),
+        LookbackCycles        = array.new<LookbackCycle>(),
+        GridDrawingsMap       = map.new<int, RangeGridDrawings>(),
+        FractalGdrDrawings    = RangeGridDrawings.new(LevelDrawings = array.new<LevelDrawing>(), ZoneDrawings = array.new<ZoneBoxDrawing>()),
+        HippoDrawingsMap      = map.new<int, HippoDrawing>(),
+        LiqRayDrawings        = array.new<LiquidityRayDrawing>(),
+        Po3EventLabels        = array.new<label>(),
+        GbtEventLabels        = array.new<label>(),
+        AmdDrawingsMap        = map.new<int, AmdCycleDrawing>(),
+        FractalAmdDrawings    = array.new<LevelDrawing>(),
+        LookbackDrawingsMap   = map.new<int, LookbackDrawing>()
+    )
+
+
+//====================================================================
+// PO3 SCALING, HIERARCHY & PARTITION RANGE CALCULATORS
+//====================================================================
+
+resolveEffectiveScale(GoldbachEngine this) =>
+    float autoScale = this.SettlementTracker.Profile.GoldbachScale
+    switch this.Settings.PriceScaleMode
+        ScaleMode.Scale_1       => 1.0
+        ScaleMode.Scale_10      => 10.0
+        ScaleMode.Scale_100     => 100.0
+        ScaleMode.Scale_1000    => 1000.0
+        ScaleMode.Scale_10000   => 10000.0
+        ScaleMode.Scale_1000000 => 1000000.0
+        =>                         autoScale
+
+
+findClosestPo3Index(array<float> logPowers, float targetScaledRange) =>
+    int   bestIdx  = 4
+    float logTgt   = math.log(math.max(1.0, targetScaledRange))
+    float bestDiff = 1e9
+    for i = 0 to ( logPowers.size() - 1 )
+        float d = math.abs(logTgt - logPowers.get(i))
+        if ( d < bestDiff )
+            bestDiff := d
+            bestIdx  := i
+    bestIdx
+
+
+resolvePo3Index(GoldbachEngine this, float priceScale) =>
+    int fixedIdx = switch this.Settings.Po3Mode
+        Po3SizeMode.Po3_3      => 0
+        Po3SizeMode.Po3_9      => 1
+        Po3SizeMode.Po3_27     => 2
+        Po3SizeMode.Po3_81     => 3
+        Po3SizeMode.Po3_243    => 4
+        Po3SizeMode.Po3_729    => 5
+        Po3SizeMode.Po3_2187   => 6
+        Po3SizeMode.Po3_6561   => 7
+        Po3SizeMode.Po3_19683  => 8
+        Po3SizeMode.Po3_59049  => 9
+        Po3SizeMode.Po3_177147 => 10
+        Po3SizeMode.Po3_531441 => 11
+        =>                        -1
+
+    int resolvedIdx = fixedIdx
+    if ( fixedIdx < 0 )
+        float avgDaily  = ( this.CompletedDailyRanges.size() > 0 )   ? this.CompletedDailyRanges.avg()  : ( not( na(this.CurrDayHigh) ) ? math.max(syminfo.mintick * 10.0, this.CurrDayHigh - this.CurrDayLow) : ( math.max(syminfo.mintick * 10.0, high - low) * 8.0 ) )
+        float avgWeekly = ( this.CompletedWeeklyRanges.size() >= 2 ) ? this.CompletedWeeklyRanges.avg() : ( avgDaily * 2.25 )
+        float refSpan   = ( this.Settings.Po3Mode == Po3SizeMode.AutoWeekly ) ? avgWeekly : avgDaily
+        resolvedIdx    := findClosestPo3Index(this.LogPo3Powers, refSpan * priceScale)
+
+    resolvedIdx
+
+
+method refreshPo3Hierarchy(GoldbachEngine this) =>
+    float        scale  = resolveEffectiveScale(this)
+    array<float> powers = this.Po3Powers
+    int          maxIdx = ( powers.size() - 1 )
+    int          idx    = resolvePo3Index(this, scale)
+
+    float basePo3 = powers.get(idx)
+    float plus1   = ( idx < maxIdx ) ? powers.get(idx + 1) : ( basePo3 * 3.0 )
+    float minus1  = ( idx >= 1 )     ? powers.get(idx - 1) : math.max(1.0, basePo3 / 3.0)
+    float minus2  = ( idx >= 2 )     ? powers.get(idx - 2) : math.max(1.0, minus1 / 3.0)
+    float minus3  = ( idx >= 3 )     ? powers.get(idx - 3) : math.max(1.0, minus2 / 3.0)
+    float minus4  = ( idx >= 4 )     ? powers.get(idx - 4) : math.max(1.0, minus3 / 3.0)
+
+    float effPo3 = ( this.Settings.ShiftMode == PartitionShiftMode.HiddenMid ) ? ( ( basePo3 + plus1 ) * 0.5 ) : basePo3
+
+    this.Hierarchy.Po3Index       := idx
+    this.Hierarchy.Po3Number      := basePo3
+    this.Hierarchy.EffectivePo3   := effPo3
+    this.Hierarchy.Po3Plus1       := plus1
+    this.Hierarchy.Po3Minus1      := minus1
+    this.Hierarchy.Po3Minus2      := minus2
+    this.Hierarchy.Po3Minus3      := minus3
+    this.Hierarchy.Po3Minus4      := minus4
+    this.Hierarchy.PriceScale     := scale
+    this.Hierarchy.RangeSpanPrice := ( effPo3 / scale )
+    this.HierarchyDirty           := false
+    true
+
+
+computeFixedBase0Bounds(GoldbachEngine this, float refPrice) =>
+    float scale   = this.Hierarchy.PriceScale
+    float effPo3  = this.Hierarchy.EffectivePo3
+    float shift   = switch this.Settings.ShiftMode
+        PartitionShiftMode.HalfUp   => ( effPo3 * 0.5 )
+        PartitionShiftMode.HalfDown => ( -effPo3 * 0.5 )
+        =>                             0.0
+
+    float scaledInt = math.floor(refPrice * scale)
+    float scaledLow = ( ( math.floor(( scaledInt - shift ) / effPo3) * effPo3 ) + shift )
+    float lowPx     = math.round_to_mintick(scaledLow / scale)
+    float highPx    = math.round_to_mintick(( scaledLow + effPo3 ) / scale)
+    float eqPx      = math.round_to_mintick(( lowPx + highPx ) * 0.5)
+    [lowPx, highPx, eqPx]
+
+
+buildActivePartitionRanges(GoldbachEngine this) =>
+    array<PartitionRange> ranges = array.new<PartitionRange>()
+    Settings              s      = this.Settings
+
+    if ( s.RangeMode == DealingRangeMode.DynamicSettlement )
+        array<AssetLib.SettlementSession> sessions = this.SettlementTracker.Sessions
+        int total = na(sessions) ? 0 : sessions.size()
+        if ( total > 0 )
+            int   firstIdx = math.max(0, total - math.max(1, s.SessionsToShow))
+            float halfSpan = ( this.Hierarchy.RangeSpanPrice * 0.5 )
+            float shiftOff = switch s.ShiftMode
+                PartitionShiftMode.HalfUp   => halfSpan
+                PartitionShiftMode.HalfDown => -halfSpan
+                =>                             0.0
+
+            for i = firstIdx to ( total - 1 )
+                AssetLib.SettlementSession sess = sessions.get(i)
+                if ( not( na(sess.FixPrice) ) and ( sess.FixPrice > 0.0 ) )
+                    float centerPx = ( sess.FixPrice + shiftOff )
+                    float loPx     = math.round_to_mintick(centerPx - halfSpan)
+                    float hiPx     = math.round_to_mintick(centerPx + halfSpan)
+                    ranges.push(PartitionRange.new(
+                        KeyTime   = sess.StartTime,
+                        StartTime = sess.StartTime,
+                        EndTime   = sess.EndTime,
+                        LowPrice  = loPx,
+                        HighPrice = hiPx,
+                        EqPrice   = math.round_to_mintick(centerPx),
+                        IsCurrent = ( i == ( total - 1 ) )
+                    ))
+    else
+        [loPx, hiPx, eqPx] = computeFixedBase0Bounds(this, close)
+        int startTs        = ( this.FirstScopedTime > 0 ) ? this.FirstScopedTime : math.max(0, time - ( 120 * CURRENT_TIMEFRAME_IN_MILLISECONDS ))
+        ranges.push(PartitionRange.new(
+            KeyTime   = 1,
+            StartTime = startTs,
+            EndTime   = time,
+            LowPrice  = loPx,
+            HighPrice = hiPx,
+            EqPrice   = eqPx,
+            IsCurrent = true
+        ))
+
+    ranges
+
+
+//====================================================================
+// LEVEL SPECIFICATION & FAST RATIO CONFLUENCE HELPERS
+//====================================================================
+
+isRatioInAlgoMode(int algoFlag, AlgoFilterMode mode) =>
+    switch mode
+        AlgoFilterMode.Algo1 => ( ( algoFlag == 0 ) or ( algoFlag == 1 ) or ( algoFlag == 3 ) )
+        AlgoFilterMode.Algo2 => ( ( algoFlag == 0 ) or ( algoFlag == 2 ) or ( algoFlag == 3 ) )
+        =>                      true
+
+
+buildLevelsForPartition(GoldbachEngine this, PartitionRange pr, bool includeInner) =>
+    array<LevelSpec> specs = array.new<LevelSpec>()
+    Settings         s     = this.Settings
+    float            lo    = pr.LowPrice
+    float            hi    = pr.HighPrice
+    float            span  = ( hi - lo )
+
+    if ( not( na(lo) ) and not( na(hi) ) and ( span > 0.0 ) )
+        string boundSty = s.BoundStyle.toLineStyle()
+        string eqSty    = s.EqStyle.toLineStyle()
+        string coreSty  = s.CoreGbStyle.toLineStyle()
+        string ngbSty   = s.NonGbStyle.toLineStyle()
+        string erdSty   = s.ErdStyle.toLineStyle()
+        string auxSty   = s.AuxLevelStyle.toLineStyle()
+
+        // 1. Core Goldbach Partitions (0, 3, 11, 17, 29, 41, 47, 50, 53, 59, 71, 83, 89, 97, 100)
+        for i = 0 to ( this.CoreRatios.size() - 1 )
+            float r     = this.CoreRatios.get(i)
+            int   aFlag = this.CoreAlgoFlags.get(i)
+            bool  isBnd = ( ( i == 0 ) or ( i == ( this.CoreRatios.size() - 1 ) ) )
+            bool  isEq  = ( r == 0.50 )
+
+            if ( isBnd or isEq or ( includeInner and isRatioInAlgoMode(aFlag, s.AlgoMode) ) )
+                float         px  = math.round_to_mintick(lo + ( span * r ))
+                LevelCategory cat = isBnd ? LevelCategory.RangeBound : ( isEq ? LevelCategory.Equilibrium : LevelCategory.CoreGb )
+                color         col = isBnd ? s.BoundColor : ( isEq ? s.EqColor : s.CoreGbColor )
+                string        sty = isBnd ? boundSty     : ( isEq ? eqSty     : coreSty )
+                int           wid = ( isBnd or isEq ) ? 2 : 1
+                specs.push(LevelSpec.new(px, r, this.CoreTags.get(i), cat, col, sty, wid, true))
+
+        if ( includeInner )
+            // 2. Non-Goldbach Semi-Prime Splitters (23, 35, 65, 77)
+            if ( s.ShowNonGbLevels )
+                for i = 0 to ( this.NonGbRatios.size() - 1 )
+                    float r  = this.NonGbRatios.get(i)
+                    float px = math.round_to_mintick(lo + ( span * r ))
+                    specs.push(LevelSpec.new(px, r, this.NonGbTags.get(i), LevelCategory.NonGb, s.NonGbColor, ngbSty, 1, true))
+
+            // 3. External Range Delimiters (-11.11% / +111.11% PO3-2 Stop-Run Extensions)
+            if ( s.ShowErdLevels )
+                float erdBot = math.round_to_mintick(lo - ( span / 9.0 ))
+                float erdTop = math.round_to_mintick(hi + ( span / 9.0 ))
+                specs.push(LevelSpec.new(erdBot, -0.1111, "-11.1% ERD", LevelCategory.ErdStopRun, s.ErdColor, erdSty, 1, true))
+                specs.push(LevelSpec.new(erdTop,  1.1111, "111.1% ERD", LevelCategory.ErdStopRun, s.ErdColor, erdSty, 1, true))
+
+            // 4. Consequent Encroachment (CE / MT) Block Midpoints (Zero-Sort Preallocated Ladders)
+            if ( s.ShowCeLevels )
+                array<float> baseLadder = s.ShowNonGbLevels ? this.CeBaseWithNonGb : this.CeBaseCoreOnly
+                for i = 0 to ( baseLadder.size() - 2 )
+                    float r1 = baseLadder.get(i)
+                    float r2 = baseLadder.get(i + 1)
+                    if ( not( ( r1 == 0.47 ) and ( r2 == 0.53 ) ) )
+                        float  midR = ( ( r1 + r2 ) * 0.5 )
+                        float  px   = math.round_to_mintick(lo + ( span * midR ))
+                        string tag  = str.tostring(midR * 100.0, "#.#") + "% CE"
+                        specs.push(LevelSpec.new(px, midR, tag, LevelCategory.MidCe, s.AuxLevelColor, auxSty, 1, false))
+
+            // 5. Inverse Goldbach Numbers (14, 32, 38, 56, 74, 79, 92, 95, 98)
+            if ( s.ShowInverseLevels )
+                for i = 0 to ( this.InverseRatios.size() - 1 )
+                    float r = this.InverseRatios.get(i)
+                    if ( not( s.ShowCeLevels and ( r == 0.14 ) ) )
+                        float px = math.round_to_mintick(lo + ( span * r ))
+                        specs.push(LevelSpec.new(px, r, this.InverseTags.get(i), LevelCategory.InverseGb, s.AuxLevelColor, auxSty, 1, true))
+
+            // 6. Dynamic Settlement STDV PO3 Steps
+            if ( s.ShowStdvLevels and ( s.RangeMode == DealingRangeMode.DynamicSettlement ) )
+                float  eq    = pr.EqPrice
+                float  step2 = ( this.Hierarchy.Po3Minus2 / this.Hierarchy.PriceScale )
+                float  step1 = ( this.Hierarchy.Po3Minus1 / this.Hierarchy.PriceScale )
+                string s2Tg  = str.tostring(int(this.Hierarchy.Po3Minus2))
+                string s1Tg  = str.tostring(int(this.Hierarchy.Po3Minus1))
+                specs.push(LevelSpec.new(math.round_to_mintick(eq + step2), 0.5, "+" + s2Tg + " STDV", LevelCategory.StdvPo3, s.ErdColor, auxSty, 1, true))
+                specs.push(LevelSpec.new(math.round_to_mintick(eq - step2), 0.5, "-" + s2Tg + " STDV", LevelCategory.StdvPo3, s.ErdColor, auxSty, 1, true))
+                specs.push(LevelSpec.new(math.round_to_mintick(eq + step1), 0.5, "+" + s1Tg + " STDV", LevelCategory.StdvPo3, s.ErdColor, auxSty, 1, true))
+                specs.push(LevelSpec.new(math.round_to_mintick(eq - step1), 0.5, "-" + s1Tg + " STDV", LevelCategory.StdvPo3, s.ErdColor, auxSty, 1, true))
+
+    specs
+
+
+detectPriceLevelConfluence(GoldbachEngine this, float checkTop, float checkBottom) =>
+    string tag  = ""
+    float  span = this.Hierarchy.RangeSpanPrice
+    if ( span > 0.0 )
+        float lo = na
+        if ( this.Settings.RangeMode == DealingRangeMode.DynamicSettlement )
+            float eq = this.SettlementTracker.getActiveSettlementPrice()
+            if ( not( na(eq) ) )
+                lo := ( eq - ( span * 0.5 ) )
+        else
+            [fLo, _, _] = computeFixedBase0Bounds(this, ( checkTop + checkBottom ) * 0.5)
+            lo := fLo
+
+        if ( not( na(lo) ) )
+            float tol  = math.max(syminfo.mintick * 2.0, span * 0.004)
+            float rMin = ( ( math.min(checkTop, checkBottom) - tol - lo ) / span )
+            float rMax = ( ( math.max(checkTop, checkBottom) + tol - lo ) / span )
+
+            if ( ( rMax >= -0.13 ) and ( rMin <= 1.13 ) )
+                for r in this.NonGbRatios
+                    if ( ( r >= rMin ) and ( r <= rMax ) )
+                        tag := "NGB"
+                        break
+
+                if ( str.length(tag) == 0 )
+                    for r in this.CoreRatios
+                        if ( ( r >= rMin ) and ( r <= rMax ) )
+                            tag := "GB"
+                            break
+
+                if ( str.length(tag) == 0 )
+                    for i = 0 to ( this.CeBaseCoreOnly.size() - 2 )
+                        float mid = ( ( this.CeBaseCoreOnly.get(i) + this.CeBaseCoreOnly.get(i + 1) ) * 0.5 )
+                        if ( ( mid >= rMin ) and ( mid <= rMax ) )
+                            tag := "CE"
+                            break
+    tag
+
+
+//====================================================================
+// GOLDBACH TIME (GBT), MICROSTRUCTURE (HIPPO / PO3) & CYCLE LOGIC
+//====================================================================
+
+isValidGbtSum(GoldbachEngine this, int sumVal) =>
+    ( this.CoreGbtSumsMap.contains(sumVal) or ( this.Settings.IncludeNonGbInGbt and this.NonGbGbtSumsMap.contains(sumVal) ) )
+
+
+checkTimestampGbt(GoldbachEngine this, int ts) =>
+    int  matchedSum = -1
+    bool isMatch    = false
+    if ( ts > 0 )
+        // Single ET hour/minute extraction; ±1m computed with pure integer arithmetic (zero extra TZ lookups)
+        int hr  = hour(ts, TimeFrameLib.TIMEZONE_NEW_YORK)
+        int mn  = minute(ts, TimeFrameLib.TIMEZONE_NEW_YORK)
+        int raw = ( hr + mn )
+
+        if ( isValidGbtSum(this, raw) )
+            isMatch    := true
+            matchedSum := raw
+        else if ( this.Settings.GbtPlusMinus1Min and ( CURRENT_TIMEFRAME_IN_SECONDS <= 300 ) )
+            int prevSum = ( mn > 0 )  ? ( raw - 1 ) : ( ( ( hr == 0 )  ? 23 : ( hr - 1 ) ) + 59 )
+            int nextSum = ( mn < 59 ) ? ( raw + 1 ) : ( ( ( hr == 23 ) ? 0  : ( hr + 1 ) ) )
+            if ( isValidGbtSum(this, prevSum) )
+                isMatch    := true
+                matchedSum := prevSum
+            else if ( isValidGbtSum(this, nextSum) )
+                isMatch    := true
+                matchedSum := nextSum
+
+    [isMatch, matchedSum]
+
+
+evaluateSwingForGbt(GoldbachEngine this, SwingLib.Swing swing, int leftOpenTime, int rightOpenTime) =>
+    if ( timeframe.isintraday and ( CURRENT_TIMEFRAME_IN_SECONDS <= 3600 ) and ( this.Settings.ShowGbtSwings or this.Settings.ShowInfoTable ) )
+        [midOk, midSum] = checkTimestampGbt(this, swing.OpenTime)
+        bool finalOk    = midOk
+        int  finalSum   = midSum
+
+        if ( not( finalOk ) and this.Settings.GbtAdjacentSwingBar )
+            [lOk, lSum] = checkTimestampGbt(this, leftOpenTime)
+            if ( lOk )
+                finalOk  := true
+                finalSum := lSum
+            else
+                [rOk, rSum] = checkTimestampGbt(this, rightOpenTime)
+                if ( rOk )
+                    finalOk  := true
+                    finalSum := rSum
+
+        if ( finalOk )
+            float  extPx    = swing.getPrice()
+            string conf     = this.Settings.ShowGbtSwings ? detectPriceLevelConfluence(this, extPx, extPx) : ""
+            bool   realGrid = ( ( conf == "GB" ) or ( conf == "NGB" ) )
+            string lblTxt   = ( realGrid ? "★ GBT " : "GBT " ) + str.tostring(finalSum)
+            this.GbtEvents.push(GbtSwingEvent.new(
+                OpenTime   = swing.OpenTime,
+                BarIndex   = swing.getExtremeBarIndex(),
+                Price      = extPx,
+                IsSwingLow = swing.isSwingLow(),
+                GbtSum     = finalSum,
+                IsRealGrid = realGrid,
+                Tag        = lblTxt
+            ))
+            int maxKeep = math.max(24, this.Settings.MaxGbtMarkers * 2)
+            while ( this.GbtEvents.size() > maxKeep )
+                this.GbtEvents.shift()
+    true
+
+
+matchPo3NumberWithTolerance(GoldbachEngine this, float scaledSize) =>
+    float matched = 0.0
+    float minPo3  = ( this.Hierarchy.Po3Minus4 * 0.8 )
+    float maxPo3  = ( this.Hierarchy.Po3Minus1 * 1.2 )
+    if ( ( scaledSize >= minPo3 ) and ( scaledSize <= maxPo3 ) )
+        float tolFrac = ( math.max(2.0, this.Settings.Po3TolerancePct) / 100.0 )
+        for p in this.Po3Powers
+            if ( p < minPo3 )
+                continue
+            if ( p > maxPo3 )
+                break
+            if ( ( math.abs(scaledSize - p) / p ) <= tolFrac )
+                matched := p
+                break
+    matched
+
+
+method updateHippos(GoldbachEngine this, CandleLib.Candle c0, CandleLib.Candle c1, CandleLib.Candle c2, CandleLib.Candle c3) =>
+    if ( this.Settings.ShowHippos )
+        if ( this.HipposMap.size() > 0 )
+            for openKey in this.HipposMap.keys()
+                HippoZone hz = this.HipposMap.get(openKey)
+                if ( c3.OpenTime > hz.OpenTime )
+                    if ( not( hz.IsReversed ) )
+                        float bullBreakLvl = math.min(hz.BottomPrice, hz.OuterFvgGuardPrice)
+                        float bearBreakLvl = math.max(hz.TopPrice,    hz.OuterFvgGuardPrice)
+                        if ( hz.IsBullish and ( c3.ClosePrice < bullBreakLvl ) )
+                            hz.IsReversed         := true
+                            hz.ReversedAtOpenTime := c3.OpenTime
+                            hz.ReversedAtBarIndex := c3.BarIndex
+                        else if ( not( hz.IsBullish ) and ( c3.ClosePrice > bearBreakLvl ) )
+                            hz.IsReversed         := true
+                            hz.ReversedAtOpenTime := c3.OpenTime
+                            hz.ReversedAtBarIndex := c3.BarIndex
+                    else
+                        if ( hz.IsBullish and ( c3.ClosePrice > hz.TopPrice ) )
+                            this.HipposMap.remove(openKey)
+                        else if ( not( hz.IsBullish ) and ( c3.ClosePrice < hz.BottomPrice ) )
+                            this.HipposMap.remove(openKey)
+
+        if ( not( na(c0) or na(c1) or na(c2) or na(c3) ) )
+            bool sessionBridge = ( timeframe.isintraday and ( c1.IsSessionFirstBar or c2.IsSessionFirstBar or c3.IsSessionFirstBar ) )
+            if ( not( sessionBridge ) and not( this.HipposMap.contains(c3.OpenTime) ) )
+                bool bullFvg1 = ( c0.HighPrice < c2.LowPrice )
+                bool bullFvg2 = ( c1.HighPrice < c3.LowPrice )
+                bool bearFvg1 = ( c0.LowPrice  > c2.HighPrice )
+                bool bearFvg2 = ( c1.LowPrice  > c3.HighPrice )
+
+                if ( bullFvg1 and bullFvg2 )
+                    float topPx = math.max(c1.HighPrice, c2.LowPrice)
+                    float botPx = math.min(c1.HighPrice, c2.LowPrice)
+                    if ( topPx <= botPx )
+                        topPx := ( botPx + syminfo.mintick )
+                    float  sensPx = math.round_to_mintick(( c1.ClosePrice + c2.OpenPrice ) * 0.5)
+                    string conf   = detectPriceLevelConfluence(this, topPx, botPx)
+                    this.HipposMap.put(c3.OpenTime, HippoZone.new(
+                        IsBullish          = true,
+                        OpenTime           = c3.OpenTime,
+                        LeftEdgeTime       = c1.OpenTime,
+                        BarIndex           = c2.BarIndex,
+                        TopPrice           = topPx,
+                        BottomPrice        = botPx,
+                        SensitivePrice     = sensPx,
+                        OuterFvgGuardPrice = c0.HighPrice,
+                        ConfluenceTag      = conf,
+                        IsReversed         = false,
+                        ReversedAtOpenTime = 0,
+                        ReversedAtBarIndex = 0
+                    ))
+                else if ( bearFvg1 and bearFvg2 )
+                    float topPx = math.max(c1.LowPrice, c2.HighPrice)
+                    float botPx = math.min(c1.LowPrice, c2.HighPrice)
+                    if ( topPx <= botPx )
+                        topPx := ( botPx + syminfo.mintick )
+                    float  sensPx = math.round_to_mintick(( c1.ClosePrice + c2.OpenPrice ) * 0.5)
+                    string conf   = detectPriceLevelConfluence(this, topPx, botPx)
+                    this.HipposMap.put(c3.OpenTime, HippoZone.new(
+                        IsBullish          = false,
+                        OpenTime           = c3.OpenTime,
+                        LeftEdgeTime       = c1.OpenTime,
+                        BarIndex           = c2.BarIndex,
+                        TopPrice           = topPx,
+                        BottomPrice        = botPx,
+                        SensitivePrice     = sensPx,
+                        OuterFvgGuardPrice = c0.LowPrice,
+                        ConfluenceTag      = conf,
+                        IsReversed         = false,
+                        ReversedAtOpenTime = 0,
+                        ReversedAtBarIndex = 0
+                    ))
+
+                int maxStoredHippos = math.max(15, this.Settings.MaxHippos * 3)
+                while ( this.HipposMap.size() > maxStoredHippos )
+                    for [oldestKey, _] in this.HipposMap
+                        this.HipposMap.remove(oldestKey)
+                        break
+    true
+
+
+method detectPo3StopRunsAndWicks(GoldbachEngine this, CandleLib.Candle candle) =>
+    float scale = this.Hierarchy.PriceScale
+
+    // 1. Reverse-walk Swings (stops immediately at first untaken swing — O(1) average per bar)
+    if ( this.Settings.ShowPo3StopRuns )
+        array<SwingLib.Swing> highs = this.SwingHighHolder.getRegisteredSwings()
+        int hCnt = highs.size()
+        for i = 1 to ( ( hCnt > 0 ) ? hCnt : na )
+            SwingLib.Swing sh = highs.get(-i)
+            if ( sh.OpenTime >= candle.OpenTime )
+                continue
+            if ( sh.IsSwept() and not( sh.IsBroken() ) and ( sh.SweptByOpenTime == candle.OpenTime ) )
+                float matched = matchPo3NumberWithTolerance(this, ( candle.HighPrice - sh.HighPrice ) * scale)
+                if ( matched > 0.0 )
+                    this.Po3Events.push(Po3Event.new(candle.OpenTime, candle.BarIndex, candle.HighPrice, false, true, "SR " + str.tostring(int(matched))))
+            if ( not( sh.isTaken() ) )
+                break
+
+        array<SwingLib.Swing> lows = this.SwingLowHolder.getRegisteredSwings()
+        int lCnt = lows.size()
+        for i = 1 to ( ( lCnt > 0 ) ? lCnt : na )
+            SwingLib.Swing sl = lows.get(-i)
+            if ( sl.OpenTime >= candle.OpenTime )
+                continue
+            if ( sl.IsSwept() and not( sl.IsBroken() ) and ( sl.SweptByOpenTime == candle.OpenTime ) )
+                float matched = matchPo3NumberWithTolerance(this, ( sl.LowPrice - candle.LowPrice ) * scale)
+                if ( matched > 0.0 )
+                    this.Po3Events.push(Po3Event.new(candle.OpenTime, candle.BarIndex, candle.LowPrice, true, true, "SR " + str.tostring(int(matched))))
+            if ( not( sl.isTaken() ) )
+                break
+
+    // 2. PO3-sized Rejection Wicks (Evaluated Strictly When Enabled)
+    if ( this.Settings.ShowPo3Wicks )
+        float upMatched = matchPo3NumberWithTolerance(this, candle.upperWickSize() * scale)
+        if ( upMatched > 0.0 )
+            string confUp = detectPriceLevelConfluence(this, candle.HighPrice, candle.bodyTopPrice())
+            if ( str.length(confUp) > 0 )
+                this.Po3Events.push(Po3Event.new(candle.OpenTime, candle.BarIndex, candle.HighPrice, false, false, "W" + str.tostring(int(upMatched))))
+
+        float dnMatched = matchPo3NumberWithTolerance(this, candle.lowerWickSize() * scale)
+        if ( dnMatched > 0.0 )
+            string confDn = detectPriceLevelConfluence(this, candle.bodyBottomPrice(), candle.LowPrice)
+            if ( str.length(confDn) > 0 )
+                this.Po3Events.push(Po3Event.new(candle.OpenTime, candle.BarIndex, candle.LowPrice, true, false, "W" + str.tostring(int(dnMatched))))
+
+    if ( this.Settings.ShowPo3StopRuns or this.Settings.ShowPo3Wicks )
+        int maxEventsKeep = math.max(20, this.Settings.MaxPo3Events * 2)
+        while ( this.Po3Events.size() > maxEventsKeep )
+            this.Po3Events.shift()
+    true
+
+
+method updateRollingAdrAwr(GoldbachEngine this) =>
+    int dayKey = nz(time_tradingday)
+    if ( dayKey > 0 )
+        if ( this.CurrDayKey == 0 )
+            this.CurrDayKey  := dayKey
+            this.CurrDayHigh := high
+            this.CurrDayLow  := low
+        else if ( dayKey != this.CurrDayKey )
+            float prevSpan = ( this.CurrDayHigh - this.CurrDayLow )
+            if ( prevSpan > 0.0 )
+                this.CompletedDailyRanges.push(prevSpan)
+                while ( this.CompletedDailyRanges.size() > 20 )
+                    this.CompletedDailyRanges.shift()
+            this.CurrDayKey     := dayKey
+            this.CurrDayHigh    := high
+            this.CurrDayLow     := low
+            this.HierarchyDirty := true
+
+            int weekKey = TimeFrameLib.getWeekNumber(dayKey)
+            if ( this.CurrWeekKey == 0 )
+                this.CurrWeekKey  := weekKey
+                this.CurrWeekHigh := high
+                this.CurrWeekLow  := low
+            else if ( weekKey != this.CurrWeekKey )
+                float prevWkSpan = ( this.CurrWeekHigh - this.CurrWeekLow )
+                if ( prevWkSpan > 0.0 )
+                    this.CompletedWeeklyRanges.push(prevWkSpan)
+                    while ( this.CompletedWeeklyRanges.size() > 12 )
+                        this.CompletedWeeklyRanges.shift()
+                this.CurrWeekKey  := weekKey
+                this.CurrWeekHigh := high
+                this.CurrWeekLow  := low
+        else
+            if ( high > this.CurrDayHigh )
+                this.CurrDayHigh := high
+            if ( low < this.CurrDayLow )
+                this.CurrDayLow := low
+
+        if ( this.CurrWeekKey == 0 )
+            this.CurrWeekKey  := TimeFrameLib.getWeekNumber(dayKey)
+            this.CurrWeekHigh := high
+            this.CurrWeekLow  := low
+        else
+            if ( high > this.CurrWeekHigh )
+                this.CurrWeekHigh := high
+            if ( low < this.CurrWeekLow )
+                this.CurrWeekLow := low
+    true
+
+
+resolveAmdAnchorHourMinEt(Settings s) =>
+    switch s.AmdAnchor
+        AmdAnchorMode.Cls1400    => [14, 0]
+        AmdAnchorMode.Globex1800 => [18, 0]
+        AmdAnchorMode.Index1845  => [18, 45]
+        AmdAnchorMode.Settle1600 => [16, 0]
+        =>                          [s.CustomAmdHourEt, s.CustomAmdMinEt]
+
+
+method updateAmdCycles(GoldbachEngine this) =>
+    if ( timeframe.isintraday and ( CURRENT_TIMEFRAME_IN_SECONDS <= 14400 ) and ( this.Settings.ShowAmdCycles or this.Settings.ShowInfoTable ) )
+        int      cnt    = this.AmdCycles.size()
+        AmdCycle active = ( cnt > 0 ) ? this.AmdCycles.get(cnt - 1) : na
+
+        // Recompute ET calendar timestamps ONLY once every 24h when crossing ActiveAmdEndTime
+        if ( na(active) or ( time >= this.ActiveAmdEndTime ) or ( time < active.StartTime ) )
+            [ancHr, ancMin] = resolveAmdAnchorHourMinEt(this.Settings)
+            int y           = year(time, TimeFrameLib.TIMEZONE_NEW_YORK)
+            int m           = month(time, TimeFrameLib.TIMEZONE_NEW_YORK)
+            int d           = dayofmonth(time, TimeFrameLib.TIMEZONE_NEW_YORK)
+            int curMinOfDay = ( ( hour(time, TimeFrameLib.TIMEZONE_NEW_YORK) * 60 ) + minute(time, TimeFrameLib.TIMEZONE_NEW_YORK) )
+            int ancMinOfDay = ( ( ancHr * 60 ) + ancMin )
+
+            int startTs = ( curMinOfDay >= ancMinOfDay ) ? timestamp(TimeFrameLib.TIMEZONE_NEW_YORK, y, m, d, ancHr, ancMin, 0)     : timestamp(TimeFrameLib.TIMEZONE_NEW_YORK, y, m, d - 1, ancHr, ancMin, 0)
+            int endTs   = ( curMinOfDay >= ancMinOfDay ) ? timestamp(TimeFrameLib.TIMEZONE_NEW_YORK, y, m, d + 1, ancHr, ancMin, 0) : timestamp(TimeFrameLib.TIMEZONE_NEW_YORK, y, m, d, ancHr, ancMin, 0)
+            int durMs   = math.max(1, endTs - startTs)
+
+            int aEndTs  = ( startTs + int(float(durMs) * 0.375) )
+            int mEndTs  = ( startTs + int(float(durMs) * 0.625) )
+            int d1EndTs = ( startTs + int(float(durMs) * 0.8125) )
+
+            if ( na(active) or ( active.StartTime != startTs ) )
+                active := AmdCycle.new(
+                    StartTime  = startTs,
+                    AEndTime   = aEndTs,
+                    MEndTime   = mEndTs,
+                    D1EndTime  = d1EndTs,
+                    EndTime    = endTs,
+                    ALastTime  = 0,
+                    MLastTime  = 0,
+                    D1LastTime = 0,
+                    D2LastTime = 0
+                )
+                this.AmdCycles.push(active)
+                int maxCycles = math.max(4, this.Settings.AmdDaysToShow + 2)
+                while ( this.AmdCycles.size() > maxCycles )
+                    this.AmdCycles.shift()
+
+            this.ActiveAmdEndTime := endTs
+
+        int barCloseRef = math.min(active.EndTime, time + CURRENT_TIMEFRAME_IN_MILLISECONDS)
+        if ( time < active.AEndTime )
+            active.AHigh     := na(active.AHigh) ? high : math.max(active.AHigh, high)
+            active.ALow      := na(active.ALow)  ? low  : math.min(active.ALow,  low)
+            active.ALastTime := math.min(active.AEndTime, barCloseRef)
+        else if ( time < active.MEndTime )
+            active.MHigh     := na(active.MHigh) ? high : math.max(active.MHigh, high)
+            active.MLow      := na(active.MLow)  ? low  : math.min(active.MLow,  low)
+            active.MLastTime := math.min(active.MEndTime, barCloseRef)
+        else if ( time < active.D1EndTime )
+            active.D1High     := na(active.D1High) ? high : math.max(active.D1High, high)
+            active.D1Low      := na(active.D1Low)  ? low  : math.min(active.D1Low,  low)
+            active.D1LastTime := math.min(active.D1EndTime, barCloseRef)
+        else
+            active.D2High     := na(active.D2High) ? high : math.max(active.D2High, high)
+            active.D2Low      := na(active.D2Low)  ? low  : math.min(active.D2Low,  low)
+            active.D2LastTime := math.min(active.EndTime, barCloseRef)
+    true
+
+
+method updateLookback9n(GoldbachEngine this) =>
+    if ( timeframe.isdaily and barstate.isnew and ( this.Settings.ShowLookback9n or this.Settings.ShowInfoTable ) )
+        int td = nz(time_tradingday)
+        if ( ( td > 0 ) and ( td != this.LastLookbackDayTs ) )
+            this.LastLookbackDayTs := td
+            int y         = year(td, "UTC")
+            int m         = month(td, "UTC")
+            int d         = dayofmonth(td, "UTC")
+            int anchorDay = ( m <= 8 ) ? ( 9 - m ) : ( 18 - m )
+            int mKey      = ( ( y * 12 ) + m )
+            int partNum   = ( ( m * 10 ) + anchorDay )
+
+            int           cnt = this.LookbackCycles.size()
+            LookbackCycle cur = ( cnt > 0 ) ? this.LookbackCycles.get(cnt - 1) : na
+
+            if ( ( d >= anchorDay ) and ( na(cur) or ( cur.MonthKey != mKey ) ) )
+                float prevOpen = na(cur) ? na : cur.OpenPrice
+                if ( not( na(cur) ) )
+                    cur.EndTime := time
+
+                cur := LookbackCycle.new(
+                    MonthKey        = mKey,
+                    StartTime       = time,
+                    EndTime         = time,
+                    PartitionNumber = partNum,
+                    OpenPrice       = open,
+                    PrevOpenPrice   = prevOpen,
+                    TradingDayCount = 0,
+                    Gbt11Time       = 0,
+                    Day3Time        = 0,
+                    Day11Time       = 0,
+                    Day17Time       = 0
+                )
+                this.LookbackCycles.push(cur)
+                int maxKeep = math.max(14, this.Settings.MaxLookbackMonths + 2)
+                while ( this.LookbackCycles.size() > maxKeep )
+                    this.LookbackCycles.shift()
+
+            if ( not( na(cur) ) )
+                cur.TradingDayCount += 1
+                cur.EndTime         := time
+
+                if ( ( cur.MonthKey == mKey ) and ( m <= 8 ) and ( cur.Gbt11Time == 0 ) and ( d >= ( 11 - m ) ) )
+                    cur.Gbt11Time := time
+                if ( cur.TradingDayCount == 3 )
+                    cur.Day3Time := time
+                if ( cur.TradingDayCount == 11 )
+                    cur.Day11Time := time
+                if ( cur.TradingDayCount == 17 )
+                    cur.Day17Time := time
+    true
+
+
+//====================================================================
+// BAR-BY-BAR STEP ORCHESTRATOR
+//====================================================================
+
+export method step(GoldbachEngine this, bool isEnabled = true) =>
+    bool needSettle = ( isEnabled and ( this.Settings.RangeMode == DealingRangeMode.DynamicSettlement ) )
+    this.SettlementTracker.update(
+        isEnabled         = needSettle,
+        hasCustomOverride = this.Settings.HasCustomSettlement,
+        customFixPrice    = this.Settings.CustomSettlement,
+        holdEarlyClose    = this.Settings.HoldEarlyCloseSettle,
+        daysToShow        = this.Settings.SessionsToShow
+    )
+
+    if ( isEnabled )
+        if ( time >= this.AdrCutoffTs )
+            this.updateRollingAdrAwr()
+
+        if ( time >= this.AmdCutoffTs )
+            this.updateAmdCycles()
+
+        if ( time >= this.MicroCutoffTs )
+            if ( this.FirstScopedTime == 0 )
+                this.FirstScopedTime := time
+
+            if ( this.HierarchyDirty )
+                this.refreshPo3Hierarchy()
+
+            this.updateLookback9n()
+
+            if ( barstate.isconfirmed and ( time > this.LastProcessedOpenTime ) )
+                this.LastProcessedOpenTime := time
+
+                if ( this.Settings.ShowHippos and this.Settings.HippoDistanceFilter )
+                    float prevCl    = ( bar_index > 0 ) ? close[1] : close
+                    float tr        = math.max(high - low, math.max(math.abs(high - prevCl), math.abs(low - prevCl)))
+                    this.CurrentAtr := ( this.CurrentAtr <= 0.0 ) ? tr : ( ( ( this.CurrentAtr * 13.0 ) + tr ) / 14.0 )
+
+                CandleLib.Candle rightCandle = CandleLib.Candle.new()
+                rightCandle.setBarIndex(bar_index)
+                rightCandle.setOpenCloseTime(time, time_close)
+                rightCandle.setPrices(open, high, low, close)
+                rightCandle.setSessionInfo(session.isfirstbar, session.islastbar)
+
+                // 1. Update Sweep / Body-Break State on Registered Swings BEFORE Registering New Pivots
+                this.SwingHighHolder.updateSwings(bar_index, time, high, low, close, false)
+                this.SwingLowHolder.updateSwings(bar_index,  time, high, low, close, false)
+
+                CandleLib.Candle c0 = this.Prev2Candle
+                CandleLib.Candle c1 = this.Prev1Candle
+                CandleLib.Candle c2 = this.LastCandle
+                CandleLib.Candle c3 = rightCandle
+
+                // 2. 3-Bar Swing High / Low + Goldbach Time (GBT) Evaluation
+                if ( not( na(c1) or na(c2) ) )
+                    if ( ( c1.HighPrice < c2.HighPrice ) and ( c2.HighPrice > c3.HighPrice ) )
+                        SwingLib.Swing sh = SwingLib.Swing.new(
+                            IntType       = SwingLib.SwingType.SwingHigh.toIntType(),
+                            BarIndex      = c2.BarIndex,
+                            OpenTime      = c2.OpenTime,
+                            CloseTime     = c2.CloseTime,
+                            OpenPrice     = c2.OpenPrice,
+                            HighPrice     = c2.HighPrice,
+                            LowPrice      = c2.LowPrice,
+                            ClosePrice    = c2.ClosePrice,
+                            OpenBarIndex  = c2.OpenBarIndex,
+                            HighBarIndex  = c2.HighBarIndex,
+                            LowBarIndex   = c2.LowBarIndex,
+                            CloseBarIndex = c2.CloseBarIndex
+                        )
+                        this.SwingHighHolder.registerSwing(c2.OpenTime, sh)
+                        evaluateSwingForGbt(this, sh, c1.OpenTime, c3.OpenTime)
+
+                    if ( ( c1.LowPrice > c2.LowPrice ) and ( c2.LowPrice < c3.LowPrice ) )
+                        SwingLib.Swing sl = SwingLib.Swing.new(
+                            IntType       = SwingLib.SwingType.SwingLow.toIntType(),
+                            BarIndex      = c2.BarIndex,
+                            OpenTime      = c2.OpenTime,
+                            CloseTime     = c2.CloseTime,
+                            OpenPrice     = c2.OpenPrice,
+                            HighPrice     = c2.HighPrice,
+                            LowPrice      = c2.LowPrice,
+                            ClosePrice    = c2.ClosePrice,
+                            OpenBarIndex  = c2.OpenBarIndex,
+                            HighBarIndex  = c2.HighBarIndex,
+                            LowBarIndex   = c2.LowBarIndex,
+                            CloseBarIndex = c2.CloseBarIndex
+                        )
+                        this.SwingLowHolder.registerSwing(c2.OpenTime, sl)
+                        evaluateSwingForGbt(this, sl, c1.OpenTime, c3.OpenTime)
+
+                // 3. 4-Candle Consecutive-FVG HIPPO Lifecycle & PO3 Stop-Run / Wick Detection
+                this.updateHippos(c0, c1, c2, c3)
+                this.detectPo3StopRunsAndWicks(c3)
+
+                // 4. Advance Sliding 4-Candle Window (Zero Map Churn)
+                this.Prev2Candle := this.Prev1Candle
+                this.Prev1Candle := this.LastCandle
+                this.LastCandle  := rightCandle
+
+    true
+
+
+//====================================================================
+// DRAWING SYNCHRONIZATION ENGINE (BARSTATE.ISLAST + DIRTY-CHECKING)
+//====================================================================
+
+syncZoneBoxDirty(ZoneBoxDrawing zd, int x1, int x2, float topPx, float botPx, color bgCol) =>
+    if ( na(zd.Box) )
+        zd.Box := box.new(x1, topPx, x2, botPx, border_color = color(na), border_width = 0, xloc = xloc.bar_time, bgcolor = bgCol)
+    else
+        if ( ( zd.LastX1 != x1 ) or ( zd.LastTop != topPx ) )
+            zd.Box.set_lefttop(x1, topPx)
+        if ( ( zd.LastX2 != x2 ) or ( zd.LastBot != botPx ) )
+            zd.Box.set_rightbottom(x2, botPx)
+        if ( zd.LastBg != bgCol )
+            zd.Box.set_bgcolor(bgCol)
+    zd.LastX1  := x1
+    zd.LastX2  := x2
+    zd.LastTop := topPx
+    zd.LastBot := botPx
+    zd.LastBg  := bgCol
+    true
+
+
+syncSingleRangeGrid(RangeGridDrawings gd, PartitionRange pr, array<LevelSpec> specs, Settings s, int rightEdgeTs) =>
+    if ( na(gd.LevelDrawings) )
+        gd.LevelDrawings := array.new<LevelDrawing>()
+    if ( na(gd.ZoneDrawings) )
+        gd.ZoneDrawings  := array.new<ZoneBoxDrawing>()
+
+    int x1          = pr.StartTime
+    int x2          = pr.IsCurrent ? rightEdgeTs : pr.EndTime
+    int neededLines = specs.size()
+
+    while ( gd.LevelDrawings.size() > neededLines )
+        LevelDrawing extra = gd.LevelDrawings.pop()
+        extra.clear()
+    while ( gd.LevelDrawings.size() < neededLines )
+        gd.LevelDrawings.push(LevelDrawing.new())
+
+    if ( neededLines > 0 )
+        for i = 0 to ( neededLines - 1 )
+            LevelSpec    sp      = specs.get(i)
+            LevelDrawing d       = gd.LevelDrawings.get(i)
+            bool         pxMoved = ( na(d.LastPrice) or ( d.LastPrice != sp.Price ) )
+
+            if ( na(d.Line) )
+                d.Line := line.new(x1, sp.Price, x2, sp.Price, xloc = xloc.bar_time, color = sp.LineColor, style = sp.LineStyle, width = sp.LineWidth)
+            else
+                if ( ( d.LastX1 != x1 ) or pxMoved )
+                    d.Line.set_xy1(x1, sp.Price)
+                if ( ( d.LastX2 != x2 ) or pxMoved )
+                    d.Line.set_xy2(x2, sp.Price)
+                if ( d.LastColor != sp.LineColor )
+                    d.Line.set_color(sp.LineColor)
+                if ( d.LastStyle != sp.LineStyle )
+                    d.Line.set_style(sp.LineStyle)
+                if ( d.LastWidth != sp.LineWidth )
+                    d.Line.set_width(sp.LineWidth)
+
+            bool drawLbl = ( s.ShowRightLabels and sp.ShowLabel and ( pr.IsCurrent or ( sp.Category == LevelCategory.Equilibrium ) ) )
+            if ( drawLbl )
+                if ( na(d.Label) )
+                    string txt = sp.Tag + "  " + str.tostring(sp.Price, format.mintick)
+                    d.Label   := label.new(x2, sp.Price, text = txt, xloc = xloc.bar_time, style = label.style_label_left, color = color(na), textcolor = sp.LineColor, size = size.small)
+                else
+                    if ( ( d.LastX2 != x2 ) or pxMoved )
+                        d.Label.set_xy(x2, sp.Price)
+                    if ( pxMoved or ( d.LastTag != sp.Tag ) )
+                        d.Label.set_text(sp.Tag + "  " + str.tostring(sp.Price, format.mintick))
+                    if ( d.LastColor != sp.LineColor )
+                        d.Label.set_textcolor(sp.LineColor)
+            else if ( not( na(d.Label) ) )
+                d.Label.delete()
+                d.Label := na
+
+            d.LastX1    := x1
+            d.LastX2    := x2
+            d.LastPrice := sp.Price
+            d.LastColor := sp.LineColor
+            d.LastStyle := sp.LineStyle
+            d.LastWidth := sp.LineWidth
+            d.LastTag   := sp.Tag
+
+    // Shade Premium / Discount OB Goldbach Blocks (3%..11% & 89%..97%)
+    bool wantZones = ( s.ShowZoneShading and ( pr.IsCurrent or s.ShowHistInnerLevels ) )
+    int  neededBox = wantZones ? 2 : 0
+    while ( gd.ZoneDrawings.size() > neededBox )
+        ZoneBoxDrawing ez = gd.ZoneDrawings.pop()
+        ez.clear()
+    while ( gd.ZoneDrawings.size() < neededBox )
+        gd.ZoneDrawings.push(ZoneBoxDrawing.new())
+
+    if ( wantZones )
+        float span = ( pr.HighPrice - pr.LowPrice )
+        float dTop = math.round_to_mintick(pr.LowPrice + ( span * 0.11 ))
+        float dBot = math.round_to_mintick(pr.LowPrice + ( span * 0.03 ))
+        float pTop = math.round_to_mintick(pr.LowPrice + ( span * 0.97 ))
+        float pBot = math.round_to_mintick(pr.LowPrice + ( span * 0.89 ))
+
+        syncZoneBoxDirty(gd.ZoneDrawings.get(0), x1, x2, dTop, dBot, s.ObZoneFillColor)
+        syncZoneBoxDirty(gd.ZoneDrawings.get(1), x1, x2, pTop, pBot, s.ObZoneFillColor)
+    true
+
+
+method syncMainAndFractalGrids(GoldbachEngine this, array<PartitionRange> activeRanges, int rightEdgeTs) =>
+    Settings       s          = this.Settings
+    map<int, int>  activeKeys = map.new<int, int>()
+    PartitionRange currentPr  = na
+
+    if ( s.ShowMainGrid and ( activeRanges.size() > 0 ) )
+        for pr in activeRanges
+            activeKeys.put(pr.KeyTime, 1)
+            if ( pr.IsCurrent )
+                currentPr := pr
+
+            RangeGridDrawings gd = this.GridDrawingsMap.get(pr.KeyTime)
+            if ( na(gd) )
+                gd := RangeGridDrawings.new(LevelDrawings = array.new<LevelDrawing>(), ZoneDrawings = array.new<ZoneBoxDrawing>())
+                this.GridDrawingsMap.put(pr.KeyTime, gd)
+
+            bool showInner = ( pr.IsCurrent or s.ShowHistInnerLevels )
+            array<LevelSpec> specs = buildLevelsForPartition(this, pr, showInner)
+            syncSingleRangeGrid(gd, pr, specs, s, rightEdgeTs)
+    else if ( activeRanges.size() > 0 )
+        currentPr := activeRanges.get(activeRanges.size() - 1)
+
+    for k in this.GridDrawingsMap.keys()
+        if ( not( activeKeys.contains(k) ) )
+            RangeGridDrawings oldGd = this.GridDrawingsMap.remove(k)
+            if ( not( na(oldGd) ) )
+                oldGd.clear()
+
+    // Nested Fractal Goldbach Dealing Range (GDR) using Zero-Sort Preallocated Ladders
+    if ( s.ShowFractalGdr and not( na(currentPr) ) )
+        float        lo     = currentPr.LowPrice
+        float        hi     = currentPr.HighPrice
+        float        span   = ( hi - lo )
+        array<float> ladder = s.ShowNonGbLevels ? this.FullLadderWithNonGb : this.CoreRatios
+
+        float brkLo = na
+        float brkHi = na
+        for i = 0 to ( ladder.size() - 2 )
+            float p1 = ( lo + ( span * ladder.get(i) ) )
+            float p2 = ( lo + ( span * ladder.get(i + 1) ) )
+            if ( ( close >= p1 ) and ( close <= p2 ) )
+                brkLo := p1
+                brkHi := p2
+                break
+
+        if ( not( na(brkLo) ) and not( na(brkHi) ) and ( brkHi > brkLo ) )
+            float            fSpan  = ( brkHi - brkLo )
+            string           fSty   = s.FractalGdrStyle.toLineStyle()
+            int              fStart = math.max(currentPr.StartTime, time - ( 35 * CURRENT_TIMEFRAME_IN_MILLISECONDS ))
+            array<LevelSpec> fSpecs = array.new<LevelSpec>()
+            for i = 1 to ( this.CoreRatios.size() - 2 )
+                float  r  = this.CoreRatios.get(i)
+                float  px = math.round_to_mintick(brkLo + ( fSpan * r ))
+                string tg = "f" + this.CoreTags.get(i)
+                fSpecs.push(LevelSpec.new(px, r, tg, LevelCategory.FractalGdr, s.FractalGdrColor, fSty, 1, true))
+
+            PartitionRange fPr = PartitionRange.new(KeyTime = 2, StartTime = fStart, EndTime = rightEdgeTs, LowPrice = brkLo, HighPrice = brkHi, EqPrice = ( brkLo + brkHi ) * 0.5, IsCurrent = true)
+            syncSingleRangeGrid(this.FractalGdrDrawings, fPr, fSpecs, s, rightEdgeTs)
+            for z in this.FractalGdrDrawings.ZoneDrawings
+                z.clear()
+            this.FractalGdrDrawings.ZoneDrawings.clear()
+        else
+            this.FractalGdrDrawings.clear()
+    else
+        this.FractalGdrDrawings.clear()
+    true
+
+
+method syncHippoDrawings(GoldbachEngine this, int rightEdgeTs) =>
+    Settings s = this.Settings
+    if ( not( s.ShowHippos ) or ( s.MaxHippos <= 0 ) )
+        if ( this.HippoDrawingsMap.size() > 0 )
+            for [_, hd] in this.HippoDrawingsMap
+                hd.clear()
+            this.HippoDrawingsMap.clear()
+    else
+        array<HippoZone> allHippos = this.HipposMap.values()
+        int total    = allHippos.size()
+        int startIdx = math.max(0, total - s.MaxHippos)
+
+        map<int, int> keepKeys = map.new<int, int>()
+        if ( total > 0 )
+            for i = startIdx to ( total - 1 )
+                HippoZone hz = allHippos.get(i)
+                keepKeys.put(hz.OpenTime, 1)
+
+                HippoDrawing hd = this.HippoDrawingsMap.get(hz.OpenTime)
+                if ( na(hd) )
+                    hd := HippoDrawing.new()
+                    this.HippoDrawingsMap.put(hz.OpenTime, hd)
+
+                bool inAtrRange = true
+                if ( s.HippoDistanceFilter and ( this.CurrentAtr > 0.0 ) and ( s.HippoAtrMultiplier > 0.0 ) )
+                    bool insideNow = ( ( close >= hz.BottomPrice ) and ( close <= hz.TopPrice ) )
+                    if ( not( insideNow ) )
+                        float dist = math.min(math.abs(close - hz.TopPrice), math.abs(close - hz.BottomPrice))
+                        inAtrRange := ( dist <= ( this.CurrentAtr * s.HippoAtrMultiplier ) )
+
+                int  anchorRight  = hz.IsReversed ? hz.ReversedAtOpenTime : hz.LeftEdgeTime
+                int  xRight       = inAtrRange ? rightEdgeTs : math.min(rightEdgeTs, anchorRight + ( 8 * CURRENT_TIMEFRAME_IN_MILLISECONDS ))
+                bool stateChanged = ( na(hd.TopLine) or ( hd.LastRight != xRight ) or ( hd.LastReversed != hz.IsReversed ) )
+
+                if ( stateChanged )
+                    bool  activeBull = hz.IsReversed ? not( hz.IsBullish ) : hz.IsBullish
+                    color activeCol  = activeBull ? s.BullHippoColor : s.BearHippoColor
+                    color activeFill = color.new(activeCol, 84)
+                    color origCol    = hz.IsBullish ? s.BullHippoColor : s.BearHippoColor
+                    color mitCol     = color.new(origCol, 65)
+                    color mitFill    = color.new(origCol, 92)
+                    int   leftSegEnd = hz.IsReversed ? hz.ReversedAtOpenTime : xRight
+                    color leftCol    = hz.IsReversed ? mitCol  : activeCol
+                    color leftFill   = hz.IsReversed ? mitFill : activeFill
+
+                    if ( na(hd.TopLine) )
+                        hd.TopLine    := line.new(hz.LeftEdgeTime, hz.TopPrice,    leftSegEnd, hz.TopPrice,    xloc = xloc.bar_time, color = leftCol, style = line.style_solid, width = 1)
+                        hd.BottomLine := line.new(hz.LeftEdgeTime, hz.BottomPrice, leftSegEnd, hz.BottomPrice, xloc = xloc.bar_time, color = leftCol, style = line.style_solid, width = 1)
+                        hd.Fill       := linefill.new(hd.TopLine, hd.BottomLine, color = leftFill)
+                    else
+                        hd.TopLine.set_xy2(leftSegEnd, hz.TopPrice)
+                        hd.TopLine.set_color(leftCol)
+                        hd.BottomLine.set_xy2(leftSegEnd, hz.BottomPrice)
+                        hd.BottomLine.set_color(leftCol)
+                        hd.Fill.set_color(leftFill)
+
+                    if ( na(hd.SensitiveLine) )
+                        hd.SensitiveLine := line.new(hz.LeftEdgeTime, hz.SensitivePrice, xRight, hz.SensitivePrice, xloc = xloc.bar_time, color = color.new(activeCol, 30), style = line.style_dotted, width = 1)
+                    else
+                        hd.SensitiveLine.set_xy2(xRight, hz.SensitivePrice)
+                        hd.SensitiveLine.set_color(color.new(activeCol, 30))
+
+                    if ( hz.IsReversed )
+                        if ( na(hd.RevTopLine) )
+                            hd.RevTopLine    := line.new(hz.ReversedAtOpenTime, hz.TopPrice,    xRight, hz.TopPrice,    xloc = xloc.bar_time, color = activeCol, style = line.style_dashed, width = 1)
+                            hd.RevBottomLine := line.new(hz.ReversedAtOpenTime, hz.BottomPrice, xRight, hz.BottomPrice, xloc = xloc.bar_time, color = activeCol, style = line.style_dashed, width = 1)
+                            hd.RevFill       := linefill.new(hd.RevTopLine, hd.RevBottomLine, color = activeFill)
+                        else
+                            hd.RevTopLine.set_xy2(xRight, hz.TopPrice)
+                            hd.RevBottomLine.set_xy2(xRight, hz.BottomPrice)
+                    else if ( not( na(hd.RevTopLine) ) )
+                        linefill.delete(hd.RevFill)
+                        line.delete(hd.RevTopLine)
+                        line.delete(hd.RevBottomLine)
+                        hd.RevFill       := na
+                        hd.RevTopLine    := na
+                        hd.RevBottomLine := na
+
+                    string baseTxt = hz.IsReversed ? "R-HIPPO" : "HIPPO"
+                    string fullTxt = ( str.length(hz.ConfluenceTag) > 0 ) ? ( baseTxt + " [" + hz.ConfluenceTag + "]" ) : baseTxt
+                    if ( na(hd.Label) )
+                        hd.Label := label.new(xRight, hz.SensitivePrice, text = fullTxt, xloc = xloc.bar_time, style = label.style_label_left, color = color(na), textcolor = activeCol, size = size.tiny, text_formatting = text.format_bold)
+                    else
+                        hd.Label.set_xy(xRight, hz.SensitivePrice)
+                        hd.Label.set_text(fullTxt)
+                        hd.Label.set_textcolor(activeCol)
+
+                    hd.LastRight    := xRight
+                    hd.LastReversed := hz.IsReversed
+
+        for k in this.HippoDrawingsMap.keys()
+            if ( not( keepKeys.contains(k) ) )
+                HippoDrawing evicted = this.HippoDrawingsMap.remove(k)
+                if ( not( na(evicted) ) )
+                    evicted.clear()
+    true
+
+
+method syncPo3MicrostructureDrawings(GoldbachEngine this, PartitionRange currentPr, int rightEdgeTs) =>
+    Settings s     = this.Settings
+    float    scale = this.Hierarchy.PriceScale
+
+    // 1. Untaken PO3 Liquidity (Swings resting PO3-3 / PO3-4 short of an active Goldbach / Non-GB level)
+    array<SwingLib.Swing> liqSwings = array.new<SwingLib.Swing>()
+    array<string>         liqTags   = array.new<string>()
+
+    if ( s.ShowPo3Liquidity and ( s.MaxPo3Liquidity > 0 ) and not( na(currentPr) ) )
+        float        lo     = currentPr.LowPrice
+        float        span   = ( currentPr.HighPrice - lo )
+        float        minD   = ( this.Hierarchy.Po3Minus4 * 0.65 )
+        float        maxD   = ( this.Hierarchy.Po3Minus3 * 1.35 )
+        array<float> ladder = s.ShowNonGbLevels ? this.FullLadderWithNonGb : this.CoreRatios
+
+        int halfCap = math.max(1, int(math.ceil(float(s.MaxPo3Liquidity) * 0.5)))
+
+        array<SwingLib.Swing> highs = this.SwingHighHolder.getRegisteredSwings()
+        int hCnt = highs.size()
+        for i = 1 to ( ( hCnt > 0 ) ? hCnt : na )
+            if ( liqSwings.size() >= halfCap )
+                break
+            SwingLib.Swing sh = highs.get(-i)
+            if ( not( sh.isTaken() ) )
+                for r in ladder
+                    float distScaled = ( ( ( lo + ( span * r ) ) - sh.HighPrice ) * scale )
+                    if ( ( distScaled >= minD ) and ( distScaled <= maxD ) )
+                        float nearPo3 = ( math.abs(distScaled - this.Hierarchy.Po3Minus4) <= math.abs(distScaled - this.Hierarchy.Po3Minus3) ) ? this.Hierarchy.Po3Minus4 : this.Hierarchy.Po3Minus3
+                        liqSwings.push(sh)
+                        liqTags.push("PO3 LIQ (" + str.tostring(int(nearPo3)) + ")")
+                        break
+
+        array<SwingLib.Swing> lows = this.SwingLowHolder.getRegisteredSwings()
+        int lCnt = lows.size()
+        for i = 1 to ( ( lCnt > 0 ) ? lCnt : na )
+            if ( liqSwings.size() >= s.MaxPo3Liquidity )
+                break
+            SwingLib.Swing sl = lows.get(-i)
+            if ( not( sl.isTaken() ) )
+                for r in ladder
+                    float distScaled = ( ( sl.LowPrice - ( lo + ( span * r ) ) ) * scale )
+                    if ( ( distScaled >= minD ) and ( distScaled <= maxD ) )
+                        float nearPo3 = ( math.abs(distScaled - this.Hierarchy.Po3Minus4) <= math.abs(distScaled - this.Hierarchy.Po3Minus3) ) ? this.Hierarchy.Po3Minus4 : this.Hierarchy.Po3Minus3
+                        liqSwings.push(sl)
+                        liqTags.push("PO3 LIQ (" + str.tostring(int(nearPo3)) + ")")
+                        break
+
+    int neededRays = math.min(s.MaxPo3Liquidity, liqSwings.size())
+    while ( this.LiqRayDrawings.size() > neededRays )
+        LiquidityRayDrawing extraR = this.LiqRayDrawings.pop()
+        extraR.clear()
+    while ( this.LiqRayDrawings.size() < neededRays )
+        this.LiqRayDrawings.push(LiquidityRayDrawing.new())
+
+    if ( neededRays > 0 )
+        for i = 0 to ( neededRays - 1 )
+            SwingLib.Swing      sw  = liqSwings.get(i)
+            LiquidityRayDrawing lrd = this.LiqRayDrawings.get(i)
+            float               px  = sw.getPrice()
+            color               col = sw.isSwingHigh() ? s.BearHippoColor : s.BullHippoColor
+            string              tg  = liqTags.get(i)
+
+            if ( na(lrd.Line) )
+                lrd.Line  := line.new(sw.OpenTime, px, rightEdgeTs, px, xloc = xloc.bar_time, color = color.new(col, 25), style = line.style_dotted, width = 1)
+                lrd.Label := label.new(rightEdgeTs, px, text = tg, xloc = xloc.bar_time, style = label.style_label_left, color = color(na), textcolor = col, size = size.tiny)
+            else
+                if ( ( lrd.Line.get_x1() != sw.OpenTime ) or ( lrd.Line.get_y1() != px ) )
+                    lrd.Line.set_xy1(sw.OpenTime, px)
+                if ( ( lrd.Line.get_x2() != rightEdgeTs ) or ( lrd.Line.get_y2() != px ) )
+                    lrd.Line.set_xy2(rightEdgeTs, px)
+                    lrd.Label.set_xy(rightEdgeTs, px)
+                lrd.Label.set_text(tg)
+                lrd.Label.set_textcolor(col)
+
+    // 2. PO3 Stop-Run & PO3 Rejection Wick Event Badges
+    array<Po3Event> filtered = array.new<Po3Event>()
+    if ( ( s.ShowPo3StopRuns or s.ShowPo3Wicks ) and ( s.MaxPo3Events > 0 ) )
+        int eCnt = this.Po3Events.size()
+        for i = 1 to ( ( eCnt > 0 ) ? eCnt : na )
+            if ( filtered.size() >= s.MaxPo3Events )
+                break
+            Po3Event ev = this.Po3Events.get(-i)
+            if ( ( ev.IsStopRun and s.ShowPo3StopRuns ) or ( not( ev.IsStopRun ) and s.ShowPo3Wicks ) )
+                filtered.push(ev)
+
+    int neededBadges = filtered.size()
+    while ( this.Po3EventLabels.size() > neededBadges )
+        label.delete(this.Po3EventLabels.pop())
+
+    if ( neededBadges > 0 )
+        for i = 0 to ( neededBadges - 1 )
+            Po3Event ev  = filtered.get(i)
+            color    col = ev.IsBullish ? s.BullHippoColor : s.BearHippoColor
+            string   sty = ev.IsBullish ? label.style_label_up : label.style_label_down
+            if ( i >= this.Po3EventLabels.size() )
+                this.Po3EventLabels.push(label.new(ev.EventTime, ev.Price, text = ev.Tag, xloc = xloc.bar_time, style = sty, color = color.new(col, 85), textcolor = col, size = size.tiny, text_formatting = text.format_bold))
+            else
+                label lbl = this.Po3EventLabels.get(i)
+                if ( ( lbl.get_x() != ev.EventTime ) or ( lbl.get_y() != ev.Price ) )
+                    lbl.set_xy(ev.EventTime, ev.Price)
+                    lbl.set_text(ev.Tag)
+                    lbl.set_style(sty)
+                    lbl.set_color(color.new(col, 85))
+                    lbl.set_textcolor(col)
+    true
+
+
+syncPhaseBoxAndLabel(box b, label l, int x1, int x2, float hi, float lo, color bgCol, string txt, color txtCol) =>
+    box   outBox = b
+    label outLbl = l
+    if ( ( x2 > x1 ) and not( na(hi) ) and not( na(lo) ) )
+        int midX = int(( x1 + x2 ) * 0.5)
+        if ( na(outBox) )
+            outBox := box.new(x1, hi, x2, lo, border_color = color.new(txtCol, 55), border_width = 1, border_style = line.style_dotted, xloc = xloc.bar_time, bgcolor = bgCol)
+        else
+            if ( ( outBox.get_left() != x1 ) or ( outBox.get_top() != hi ) )
+                outBox.set_lefttop(x1, hi)
+            if ( ( outBox.get_right() != x2 ) or ( outBox.get_bottom() != lo ) )
+                outBox.set_rightbottom(x2, lo)
+
+        if ( na(outLbl) )
+            outLbl := label.new(midX, hi, text = txt, xloc = xloc.bar_time, style = label.style_label_down, color = color(na), textcolor = txtCol, size = size.tiny, text_formatting = text.format_bold)
+        else if ( ( outLbl.get_x() != midX ) or ( outLbl.get_y() != hi ) )
+            outLbl.set_xy(midX, hi)
+    else
+        box.delete(outBox)
+        label.delete(outLbl)
+        outBox := na
+        outLbl := na
+    [outBox, outLbl]
+
+
+method syncAmdAndGbtDrawings(GoldbachEngine this) =>
+    Settings s = this.Settings
+
+    // 1. Daily & Fractal AMD Cycles (Intraday <= 4H)
+    map<int, int> keepAmd = map.new<int, int>()
+    AmdCycle      curAmd  = na
+
+    if ( s.ShowAmdCycles and timeframe.isintraday and ( CURRENT_TIMEFRAME_IN_SECONDS <= 14400 ) and ( this.AmdCycles.size() > 0 ) )
+        int total    = this.AmdCycles.size()
+        int startIdx = math.max(0, total - math.max(1, s.AmdDaysToShow))
+        curAmd      := this.AmdCycles.get(total - 1)
+
+        for i = startIdx to ( total - 1 )
+            AmdCycle ac = this.AmdCycles.get(i)
+            keepAmd.put(ac.StartTime, 1)
+
+            AmdCycleDrawing ad = this.AmdDrawingsMap.get(ac.StartTime)
+            if ( na(ad) )
+                ad := AmdCycleDrawing.new()
+                this.AmdDrawingsMap.put(ac.StartTime, ad)
+
+            [aB, aL]   = syncPhaseBoxAndLabel(ad.ABox,  ad.ALabel,  ac.StartTime, ac.ALastTime,  ac.AHigh,  ac.ALow,  s.AmdAccumColor, "A",  #64748BFF)
+            [mB, mL]   = syncPhaseBoxAndLabel(ad.MBox,  ad.MLabel,  ac.AEndTime,  ac.MLastTime,  ac.MHigh,  ac.MLow,  s.AmdManipColor, "M",  #D97706FF)
+            [d1B, d1L] = syncPhaseBoxAndLabel(ad.D1Box, ad.D1Label, ac.MEndTime,  ac.D1LastTime, ac.D1High, ac.D1Low, s.AmdDist1Color, "D1", #059669FF)
+            [d2B, d2L] = syncPhaseBoxAndLabel(ad.D2Box, ad.D2Label, ac.D1EndTime, ac.D2LastTime, ac.D2High, ac.D2Low, s.AmdDist2Color, "D2", #2563EBFF)
+
+            ad.ABox    := aB
+            ad.ALabel  := aL
+            ad.MBox    := mB
+            ad.MLabel  := mL
+            ad.D1Box   := d1B
+            ad.D1Label := d1L
+            ad.D2Box   := d2B
+            ad.D2Label := d2L
+
+    for k in this.AmdDrawingsMap.keys()
+        if ( not( keepAmd.contains(k) ) )
+            AmdCycleDrawing evicted = this.AmdDrawingsMap.remove(k)
+            if ( not( na(evicted) ) )
+                evicted.clear()
+
+    // Fractal AMD Vertical Splits (0.38, 0.62, 0.81 inside Selected Parent Phase, Future-Bar Guarded)
+    bool wantFracAmd = ( s.ShowAmdCycles and ( s.FractalAmd != FractalAmdTarget.Off ) and not( na(curAmd) ) and timeframe.isintraday and ( CURRENT_TIMEFRAME_IN_SECONDS <= 3600 ) )
+    if ( wantFracAmd )
+        int   pStart = curAmd.AEndTime
+        int   pEnd   = curAmd.MEndTime
+        float pHi    = curAmd.MHigh
+        float pLo    = curAmd.MLow
+
+        if ( s.FractalAmd == FractalAmdTarget.Distribution )
+            pStart := curAmd.MEndTime
+            pEnd   := curAmd.EndTime
+            pHi    := na(curAmd.D2High) ? curAmd.D1High : ( na(curAmd.D1High) ? curAmd.D2High : math.max(curAmd.D1High, curAmd.D2High) )
+            pLo    := na(curAmd.D2Low)  ? curAmd.D1Low  : ( na(curAmd.D1Low)  ? curAmd.D2Low  : math.min(curAmd.D1Low,  curAmd.D2Low) )
+        else if ( s.FractalAmd == FractalAmdTarget.ActivePhase )
+            if ( time < curAmd.AEndTime )
+                pStart := curAmd.StartTime
+                pEnd   := curAmd.AEndTime
+                pHi    := curAmd.AHigh
+                pLo    := curAmd.ALow
+            else if ( time < curAmd.MEndTime )
+                pStart := curAmd.AEndTime
+                pEnd   := curAmd.MEndTime
+                pHi    := curAmd.MHigh
+                pLo    := curAmd.MLow
+            else if ( time < curAmd.D1EndTime )
+                pStart := curAmd.MEndTime
+                pEnd   := curAmd.D1EndTime
+                pHi    := curAmd.D1High
+                pLo    := curAmd.D1Low
+            else
+                pStart := curAmd.D1EndTime
+                pEnd   := curAmd.EndTime
+                pHi    := curAmd.D2High
+                pLo    := curAmd.D2Low
+
+        float yTop = na(pHi) ? high : pHi
+        float yBot = na(pLo) ? low  : pLo
+        if ( yTop <= yBot )
+            yTop := ( close + syminfo.mintick * 10.0 )
+            yBot := ( close - syminfo.mintick * 10.0 )
+
+        int spanMs      = math.max(1, pEnd - pStart)
+        int maxFutureTs = ( time + ( 450 * CURRENT_TIMEFRAME_IN_MILLISECONDS ) )
+        int x0          = ( pStart + int(float(spanMs) * 0.375) )
+        int x1          = ( pStart + int(float(spanMs) * 0.625) )
+        int x2          = ( pStart + int(float(spanMs) * 0.8125) )
+
+        array<int>    validXTs  = array.new<int>()
+        array<string> validTags = array.new<string>()
+        if ( x0 <= maxFutureTs )
+            validXTs.push(x0)
+            validTags.push("fM (0.38)")
+        if ( x1 <= maxFutureTs )
+            validXTs.push(x1)
+            validTags.push("fD1 (0.62)")
+        if ( x2 <= maxFutureTs )
+            validXTs.push(x2)
+            validTags.push("fD2 (0.81)")
+
+        int neededFrac = validXTs.size()
+        while ( this.FractalAmdDrawings.size() > neededFrac )
+            LevelDrawing ex = this.FractalAmdDrawings.pop()
+            ex.clear()
+        while ( this.FractalAmdDrawings.size() < neededFrac )
+            this.FractalAmdDrawings.push(LevelDrawing.new())
+
+        if ( neededFrac > 0 )
+            for i = 0 to ( neededFrac - 1 )
+                int          xTs = validXTs.get(i)
+                string       tg  = validTags.get(i)
+                LevelDrawing fd  = this.FractalAmdDrawings.get(i)
+                if ( na(fd.Line) )
+                    fd.Line  := line.new(xTs, yBot, xTs, yTop, xloc = xloc.bar_time, color = #D97706BB, style = line.style_dashed, width = 1)
+                    fd.Label := label.new(xTs, yBot, text = tg, xloc = xloc.bar_time, style = label.style_label_up, color = color(na), textcolor = #D97706FF, size = size.tiny)
+                else
+                    if ( ( fd.LastX1 != xTs ) or ( fd.LastPrice != yBot ) )
+                        fd.Line.set_xy1(xTs, yBot)
+                        fd.Label.set_xy(xTs, yBot)
+                    if ( ( fd.LastX1 != xTs ) or ( fd.LastX2 != int(yTop * 100.0) ) )
+                        fd.Line.set_xy2(xTs, yTop)
+                    if ( fd.LastTag != tg )
+                        fd.Label.set_text(tg)
+                fd.LastX1    := xTs
+                fd.LastX2    := int(yTop * 100.0)
+                fd.LastPrice := yBot
+                fd.LastTag   := tg
+    else if ( this.FractalAmdDrawings.size() > 0 )
+        for fd in this.FractalAmdDrawings
+            fd.clear()
+        this.FractalAmdDrawings.clear()
+
+    // 2. Goldbach Time (GBT) Swing Pivot Badges (Intraday <= 1H)
+    int neededGbt = ( s.ShowGbtSwings and timeframe.isintraday and ( CURRENT_TIMEFRAME_IN_SECONDS <= 3600 ) ) ? math.min(s.MaxGbtMarkers, this.GbtEvents.size()) : 0
+    while ( this.GbtEventLabels.size() > neededGbt )
+        label.delete(this.GbtEventLabels.pop())
+
+    if ( neededGbt > 0 )
+        int totalGbt = this.GbtEvents.size()
+        for i = 0 to ( neededGbt - 1 )
+            GbtSwingEvent ge  = this.GbtEvents.get(totalGbt - 1 - i)
+            color         col = ge.IsRealGrid ? s.RealGridColor : ( ge.IsSwingLow ? s.BullGbtColor : s.BearGbtColor )
+            string        sty = ge.IsSwingLow ? label.style_label_up : label.style_label_down
+            if ( i >= this.GbtEventLabels.size() )
+                this.GbtEventLabels.push(label.new(ge.OpenTime, ge.Price, text = ge.Tag, xloc = xloc.bar_time, style = sty, color = color.new(col, 86), textcolor = col, size = size.tiny, text_formatting = ge.IsRealGrid ? text.format_bold : text.format_none))
+            else
+                label lbl = this.GbtEventLabels.get(i)
+                if ( ( lbl.get_x() != ge.OpenTime ) or ( lbl.get_y() != ge.Price ) )
+                    lbl.set_xy(ge.OpenTime, ge.Price)
+                    lbl.set_text(ge.Tag)
+                    lbl.set_style(sty)
+                    lbl.set_color(color.new(col, 86))
+                    lbl.set_textcolor(col)
+    true
+
+
+method syncLookback9nDrawings(GoldbachEngine this, int rightEdgeTs) =>
+    Settings      s      = this.Settings
+    map<int, int> keepLb = map.new<int, int>()
+
+    if ( s.ShowLookback9n and timeframe.isdaily and ( this.LookbackCycles.size() > 0 ) )
+        int total    = this.LookbackCycles.size()
+        int startIdx = math.max(0, total - math.max(1, s.MaxLookbackMonths))
+
+        for i = startIdx to ( total - 1 )
+            LookbackCycle lc        = this.LookbackCycles.get(i)
+            bool          isCurrent = ( i == ( total - 1 ) )
+            keepLb.put(lc.MonthKey, 1)
+
+            LookbackDrawing ld = this.LookbackDrawingsMap.get(lc.MonthKey)
+            if ( na(ld) )
+                ld := LookbackDrawing.new()
+                this.LookbackDrawingsMap.put(lc.MonthKey, ld)
+
+            float  yTop = ( lc.OpenPrice * 1.04 )
+            float  yBot = ( lc.OpenPrice * 0.96 )
+            string tg   = "9n: " + str.tostring(lc.PartitionNumber)
+
+            if ( na(ld.StartLine) )
+                ld.StartLine  := line.new(lc.StartTime, yBot, lc.StartTime, yTop, xloc = xloc.bar_time, extend = extend.both, color = s.LookbackColor, style = line.style_dashed, width = 1)
+                ld.StartLabel := label.new(lc.StartTime, yTop, text = tg, xloc = xloc.bar_time, style = label.style_label_down, color = color.new(s.LookbackColor, 85), textcolor = s.LookbackColor, size = size.tiny, text_formatting = text.format_bold)
+
+            int xEnd = isCurrent ? rightEdgeTs : lc.EndTime
+            if ( s.ShowCastForward10Pct and not( na(lc.PrevOpenPrice) ) )
+                float cTop = math.round_to_mintick(lc.PrevOpenPrice * 1.10)
+                float cBot = math.round_to_mintick(lc.PrevOpenPrice * 0.90)
+                if ( na(ld.CastTopLine) )
+                    ld.CastTopLine := line.new(lc.StartTime, cTop, xEnd, cTop, xloc = xloc.bar_time, color = s.LookbackColor, style = line.style_dotted, width = 1)
+                    ld.CastBotLine := line.new(lc.StartTime, cBot, xEnd, cBot, xloc = xloc.bar_time, color = s.LookbackColor, style = line.style_dotted, width = 1)
+                else if ( ld.CastTopLine.get_x2() != xEnd )
+                    ld.CastTopLine.set_xy2(xEnd, cTop)
+                    ld.CastBotLine.set_xy2(xEnd, cBot)
+            else if ( not( na(ld.CastTopLine) ) )
+                line.delete(ld.CastTopLine)
+                line.delete(ld.CastBotLine)
+                ld.CastTopLine := na
+                ld.CastBotLine := na
+
+            if ( ( lc.Gbt11Time > 0 ) and na(ld.Gbt11Label) )
+                ld.Gbt11Label := label.new(lc.Gbt11Time, lc.OpenPrice, text = "GBT 11", xloc = xloc.bar_time, style = label.style_label_up, color = color.new(s.RealGridColor, 85), textcolor = s.RealGridColor, size = size.tiny)
+
+            if ( ( lc.Day11Time > 0 ) and na(ld.Day11Label) )
+                ld.Day11Label := label.new(lc.Day11Time, lc.OpenPrice, text = "+11d", xloc = xloc.bar_time, style = label.style_label_down, color = color(na), textcolor = s.LookbackColor, size = size.tiny)
+
+            if ( ( lc.Day17Time > 0 ) and na(ld.Day17Label) )
+                ld.Day17Label := label.new(lc.Day17Time, lc.OpenPrice, text = "+17d", xloc = xloc.bar_time, style = label.style_label_down, color = color(na), textcolor = s.LookbackColor, size = size.tiny)
+
+    for k in this.LookbackDrawingsMap.keys()
+        if ( not( keepLb.contains(k) ) )
+            LookbackDrawing evicted = this.LookbackDrawingsMap.remove(k)
+            if ( not( na(evicted) ) )
+                evicted.clear()
+    true
+
+
+//====================================================================
+// SUMMARY INFO TABLE RENDERING
+//====================================================================
+
+resolveTablePos(string posStr) =>
+    switch posStr
+        "Top Right"   => position.top_right
+        "Top Left"    => position.top_left
+        "Bottom Left" => position.bottom_left
+        =>               position.bottom_right
+
+
+computeLiveGbtBias(GoldbachEngine this) =>
+    int bullPts = 0
+    int bearPts = 0
+
+    array<SwingLib.Swing> highs = this.SwingHighHolder.getRegisteredSwings()
+    array<SwingLib.Swing> lows  = this.SwingLowHolder.getRegisteredSwings()
+
+    map<int, int> gbtOpenMap = map.new<int, int>()
+    for ge in this.GbtEvents
+        gbtOpenMap.put(ge.OpenTime, 1)
+
+    int hLim = math.min(5, highs.size())
+    for i = 1 to ( ( hLim > 0 ) ? hLim : na )
+        if ( gbtOpenMap.contains(highs.get(-i).OpenTime) )
+            bearPts += 1
+        else
+            bullPts += 1
+
+    int lLim = math.min(5, lows.size())
+    for i = 1 to ( ( lLim > 0 ) ? lLim : na )
+        if ( gbtOpenMap.contains(lows.get(-i).OpenTime) )
+            bullPts += 1
+        else
+            bearPts += 1
+
+    string biasStr = "Neutral / Balanced"
+    int    pol     = 0
+    if ( ( bullPts >= ( bearPts + 2 ) ) and ( bullPts >= 3 ) )
+        biasStr := "Bullish (Lows on GBT)"
+        pol     := 1
+    else if ( ( bearPts >= ( bullPts + 2 ) ) and ( bearPts >= 3 ) )
+        biasStr := "Bearish (Highs on GBT)"
+        pol     := -1
+
+    [biasStr, pol]
+
+
+resolveActiveZoneAndVortexText(GoldbachEngine this, PartitionRange pr) =>
+    string zoneStr = "—"
+    string algoStr = "—"
+    if ( not( na(pr) ) and not( na(pr.LowPrice) ) and not( na(pr.HighPrice) ) and ( pr.HighPrice > pr.LowPrice ) )
+        float span = ( pr.HighPrice - pr.LowPrice )
+        float pct  = ( ( ( close - pr.LowPrice ) / span ) * 100.0 )
+
+        if ( close < pr.LowPrice )
+            zoneStr := "Below 0% HL (" + str.tostring(pct, "#.#") + "%)"
+        else if ( close > pr.HighPrice )
+            zoneStr := "Above 100% HL (" + str.tostring(pct, "#.#") + "%)"
+        else
+            for i = 0 to ( this.CoreRatios.size() - 2 )
+                float p1 = ( pr.LowPrice + ( span * this.CoreRatios.get(i) ) )
+                float p2 = ( pr.LowPrice + ( span * this.CoreRatios.get(i + 1) ) )
+                if ( ( close >= p1 ) and ( close <= p2 ) )
+                    zoneStr := this.CoreTags.get(i) + " .. " + this.CoreTags.get(i + 1)
+                    break
+
+        bool inDiscount = ( close <= pr.EqPrice )
+        if ( this.Settings.AlgoMode == AlgoFilterMode.Algo2 )
+            algoStr := inDiscount ? "Algo 2: 3->41->17->89->53->71" : "Algo 2: 97->59->83->11->47->29"
+        else
+            algoStr := inDiscount ? "Algo 1: 0->11->59->97->83->29" : "Algo 1: 100->89->41->3->17->71"
+
+    [zoneStr, algoStr]
+
+
+resolveActiveCycleStatusText(GoldbachEngine this) =>
+    string cycleStr = "—"
+    if ( timeframe.isdaily and ( this.LookbackCycles.size() > 0 ) )
+        LookbackCycle lc = this.LookbackCycles.get(this.LookbackCycles.size() - 1)
+        cycleStr := "9n: " + str.tostring(lc.PartitionNumber) + " (Day " + str.tostring(lc.TradingDayCount) + ")"
+    else if ( timeframe.isintraday and ( this.AmdCycles.size() > 0 ) )
+        AmdCycle ac = this.AmdCycles.get(this.AmdCycles.size() - 1)
+        if ( time < ac.AEndTime )
+            cycleStr := "A (Accumulation)"
+        else if ( time < ac.MEndTime )
+            float  mSpan = float(math.max(1, ac.MEndTime - ac.AEndTime))
+            float  mProg = ( float(time - ac.AEndTime) / mSpan )
+            string sub   = ( ( mProg >= 0.33 ) and ( mProg <= 0.67 ) ) ? "Mid 1/3 Sweet Spot" : "Distortion 1/3"
+            cycleStr    := "M (" + sub + ")"
+        else if ( time < ac.D1EndTime )
+            cycleStr := "D1 (Distribution NY)"
+        else
+            cycleStr := "D2 (Reversal Watch)"
+    cycleStr
+
+
+method syncInfoTable(GoldbachEngine this, PartitionRange currentPr) =>
+    Settings s = this.Settings
+    if ( not( s.ShowInfoTable ) )
+        if ( not( na(this.InfoTable) ) )
+            this.InfoTable.delete()
+            this.InfoTable := na
+    else
+        bool isLight = ( s.Theme == TableTheme.Light )
+        if ( na(this.InfoTable) or ( this.LastTablePos != s.TablePosition ) )
+            if ( not( na(this.InfoTable) ) )
+                this.InfoTable.delete()
+            color borderCol    = isLight ? #94A3B8FF : #525866FF
+            color frameCol     = isLight ? #475569FF : #787B86FF
+            this.InfoTable    := table.new(resolveTablePos(s.TablePosition), 2, 7, frame_color = frameCol, frame_width = 1, border_width = 1, border_color = borderCol)
+            this.LastTablePos := s.TablePosition
+
+        color bgHeader = isLight ? #E2E8F0FF : #1E222DFF
+        color bgRow    = isLight ? #FFFFFFFF : #000000FF
+        color txtCol   = isLight ? #000000FF : #FFFFFFFF
+        color catCol   = isLight ? #1E40AFFF : #60A5FAFF
+
+        string po3NumStr = str.tostring(int(this.Hierarchy.EffectivePo3))
+        string modeStr   = ( s.RangeMode == DealingRangeMode.DynamicSettlement ) ? ( "EQ " + ( na(currentPr) or na(currentPr.EqPrice) ? "—" : str.tostring(currentPr.EqPrice, format.mintick) ) ) : "Fixed Base-0"
+        string po3RowStr = po3NumStr + " (" + modeStr + ")"
+        string hierStr   = "DR " + str.tostring(int(this.Hierarchy.Po3Minus1)) + " | SR " + str.tostring(int(this.Hierarchy.Po3Minus2)) + " | LIQ " + str.tostring(int(this.Hierarchy.Po3Minus3))
+
+        [zoneStr, algoStr] = resolveActiveZoneAndVortexText(this, currentPr)
+        string cycleStr    = resolveActiveCycleStatusText(this)
+        [biasStr, biasPol] = computeLiveGbtBias(this)
+        color  biasCol     = ( biasPol > 0 ) ? ( isLight ? #047857FF : #34D399FF ) : ( ( biasPol < 0 ) ? ( isLight ? #B91C1CFF : #F87171FF ) : txtCol )
+
+        this.InfoTable.cell(0, 0, "Goldbach Matrix",                          text_color = txtCol,  bgcolor = bgHeader, text_size = size.small, text_halign = text.align_left,  text_formatting = text.format_bold)
+        this.InfoTable.cell(1, 0, this.SettlementTracker.Profile.ClassName, text_color = catCol,  bgcolor = bgHeader, text_size = size.small, text_halign = text.align_right, text_formatting = text.format_bold)
+
+        this.InfoTable.cell(0, 1, "PO3 Range",                                text_color = txtCol,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
+        this.InfoTable.cell(1, 1, po3RowStr,                                  text_color = txtCol,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_right, text_formatting = text.format_bold)
+
+        this.InfoTable.cell(0, 2, "PO3 Hierarchy",                            text_color = txtCol,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
+        this.InfoTable.cell(1, 2, hierStr,                                    text_color = txtCol,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_right)
+
+        this.InfoTable.cell(0, 3, "Active Zone",                              text_color = txtCol,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
+        this.InfoTable.cell(1, 3, zoneStr,                                    text_color = txtCol,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_right, text_formatting = text.format_bold)
+
+        this.InfoTable.cell(0, 4, "Vortex Sequence",                          text_color = txtCol,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
+        this.InfoTable.cell(1, 4, algoStr,                                    text_color = txtCol,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_right)
+
+        this.InfoTable.cell(0, 5, "Time Cycle (ET)",                          text_color = txtCol,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
+        this.InfoTable.cell(1, 5, cycleStr,                                   text_color = txtCol,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_right)
+
+        this.InfoTable.cell(0, 6, "GBT Swing Bias",                           text_color = txtCol,  bgcolor = bgRow,    text_size = size.small, text_halign = text.align_left)
+        this.InfoTable.cell(1, 6, timeframe.isintraday ? biasStr : "Intraday Only", text_color = biasCol, bgcolor = bgRow, text_size = size.small, text_halign = text.align_right, text_formatting = ( biasPol != 0 ) ? text.format_bold : text.format_none)
+    true
+
+
+export method synchronizeDrawings(GoldbachEngine this, bool isEnabled = true) =>
+    if ( barstate.islast )
+        if ( not( isEnabled ) )
+            this.clearAllDrawings()
+        else
+            this.refreshPo3Hierarchy()
+            int                   rightEdgeTs  = ( time + ( math.max(0, this.Settings.RightOffsetBars) * CURRENT_TIMEFRAME_IN_MILLISECONDS ) )
+            array<PartitionRange> activeRanges = buildActivePartitionRanges(this)
+            PartitionRange        currentPr    = ( activeRanges.size() > 0 ) ? activeRanges.get(activeRanges.size() - 1) : na
+
+            this.syncMainAndFractalGrids(activeRanges, rightEdgeTs)
+            this.syncHippoDrawings(rightEdgeTs)
+            this.syncPo3MicrostructureDrawings(currentPr, rightEdgeTs)
+            this.syncAmdAndGbtDrawings()
+            this.syncLookback9nDrawings(rightEdgeTs)
+            this.syncInfoTable(currentPr)
+    true
