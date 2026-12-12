@@ -574,7 +574,7 @@ getOneMinuteSettlementInternal() =>
     reconstructedPrice
 
 
-export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement = false, float customSettlementPrice = na, bool holdSettlementAfterEarlyClose = true) =>
+export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement = false, float customSettlementPrice = na) =>
     var bool   usesExchangeSettlement      = ( ( syminfo.type == "futures" ) or ( syminfo.type == "future" ) )
     var bool   usesRegularSessionClose     = ( ( syminfo.type == "stock" ) or ( syminfo.type == "fund" ) or ( syminfo.type == "dr" ) or ( syminfo.type == "index" ) )
     var bool   preferIntradayCut           = ( not( usesExchangeSettlement ) and not( usesRegularSessionClose ) )
@@ -695,7 +695,7 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
                         currentDay.RegularClosePrice := lastRegularBarClosePrice
 
                     bool hasEnoughPriorBars = ( ( tradingDaysHolder.MapTradingDays.size() > 1 ) or ( currentDay.BarCount >= 2 ) )
-                    if ( holdSettlementAfterEarlyClose and hasEarlyCloseHolidayRule and hasEnoughPriorBars and ( bar_index > 0 ) and not( na(time_close[1]) ) )
+                    if ( hasEarlyCloseHolidayRule and hasEnoughPriorBars and ( bar_index > 0 ) and not( na(time_close[1]) ) )
                         int previousCloseHourNewYork = hour(time_close[1], TIMEZONE_NEW_YORK)
                         previousDayClosedEarly      := ( ( previousCloseHourNewYork >= 12 ) and ( previousCloseHourNewYork <= 14 ) )
 
