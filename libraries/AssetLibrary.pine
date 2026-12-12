@@ -99,33 +99,22 @@ export type SettlementsHolder
 
 
 export type Asset
-    int               Id                                  = 0
-    string            InstrumentType                      = ""
-    string            SymbolRoot                          = ""
-    string            Symbol                              = ""
-    string            Exchange                            = ""
-    string            TickerId                            = ""
-    string            DailySettlementTickerId             = ""
-    AssetClass        Class                               = AssetClass.UsEquityIndex
-    string            ClassName                           = "US Equity Index"
-    float             MinTick                             = 0.25
-    float             PriceScale                          = 1.0
-    string            RegularSessionNewYork               = "0930-1600:1234567"
-    int               SettlementMinuteOfDay               = 960
-    int               SettlementWindowSeconds             = 30
-    bool              UsesExchangeSettlement              = false
-    bool              UsesRegularSessionClose             = false
-    bool              HasEarlyCloseHolidayRule            = false
-    int               TimeFrameInSeconds                  = 0
-    bool              CanDetectSettlementRollover         = false
-    bool              IsOneMinuteOrLowerTimeFrame         = false
-    int               LookbackStartTimestamp              = 0
-    int               PreviousTradingDayTimestamp         = 0
-    MarketSession     PreviousMarketSession               = MarketSession.Extended
-    MarketSession     CurrentMarketSession                = MarketSession.Extended
-    SettlementsHolder Settlements                         = na
-    varip int         LastReconstructedOneMinuteTimestamp = -1
-    varip float       CachedOneMinuteSettlementPrice      = na
+    int               Id                       = 0
+    string            InstrumentType           = ""
+    string            SymbolRoot               = ""
+    string            Symbol                   = ""
+    string            Exchange                 = ""
+    AssetClass        Class                    = AssetClass.UsEquityIndex
+    string            ClassName                = "US Equity Index"
+    float             MinTick                  = 0.25
+    float             PriceScale               = 1.0
+    string            RegularSessionNewYork    = "0930-1600:1234567"
+    int               SettlementMinuteOfDay    = 960
+    int               SettlementWindowSeconds  = 30
+    bool              HasEarlyCloseHolidayRule = false
+    MarketSession     PreviousMarketSession    = MarketSession.Extended
+    MarketSession     CurrentMarketSession     = MarketSession.Extended
+    SettlementsHolder Settlements              = na
 
 
 //====================================================================
@@ -509,43 +498,24 @@ resolveChartInstrumentMetadata() =>
 export getAssetInstance(int assetId = 0, int maxSettlements = 5) =>
     [instrumentType, upperRoot, upperTicker, isFuturesContract, assetClass, className, regularSessionNewYork, settlementMinuteOfDay, settlementWindowSeconds, hasEarlyCloseHolidayRule] = resolveChartInstrumentMetadata()
 
-    bool   usesExchangeSettlement = isFuturesContract
-    bool   usesRegularClose       = ( ( instrumentType == "stock" ) or ( instrumentType == "fund" ) or ( instrumentType == "dr" ) or ( instrumentType == "index" ) )
-    string dailySettlementTicker  = usesExchangeSettlement ? ticker.modify(syminfo.tickerid, settlement_as_close = settlement_as_close.on) : ( usesRegularClose ? ticker.modify(syminfo.tickerid, session = session.regular) : syminfo.tickerid )
-    float  priceScale             = resolvePriceScale(assetClass, isFuturesContract, upperRoot, upperTicker)
-
-    int  rawTimeFrameInSeconds       = timeframe.in_seconds()
-    int  timeFrameInSeconds          = nz(rawTimeFrameInSeconds, 86400)
-    int  maxRolloverTimeFrameSeconds = ( ( settlementMinuteOfDay % 60 ) == 0 ) ? 3600 : 1800
-    bool canDetectRollover           = ( timeframe.isintraday and not( na(rawTimeFrameInSeconds) ) and ( rawTimeFrameInSeconds <= maxRolloverTimeFrameSeconds ) )
-    bool isOneMinuteOrLower          = ( canDetectRollover and ( rawTimeFrameInSeconds > 0 ) and ( rawTimeFrameInSeconds <= 60 ) )
-    int  clampedMaxSettlements       = math.max(1, maxSettlements)
-    int  calendarDaysLookback        = math.max(10, ( clampedMaxSettlements * 2 ) + 5)
-    int  lookbackStartTimestamp      = math.max(0, last_bar_time - ( calendarDaysLookback * ONE_DAY_IN_MILLISECONDS ))
+    float priceScale            = resolvePriceScale(assetClass, isFuturesContract, upperRoot, upperTicker)
+    int   clampedMaxSettlements = math.max(1, maxSettlements)
 
     Asset.new(
-        Id                          = assetId,
-        InstrumentType              = instrumentType,
-        SymbolRoot                  = syminfo.root,
-        Symbol                      = syminfo.ticker,
-        Exchange                    = syminfo.prefix,
-        TickerId                    = syminfo.tickerid,
-        DailySettlementTickerId     = dailySettlementTicker,
-        Class                       = assetClass,
-        ClassName                   = className,
-        MinTick                     = syminfo.mintick,
-        PriceScale                  = priceScale,
-        RegularSessionNewYork       = regularSessionNewYork,
-        SettlementMinuteOfDay       = settlementMinuteOfDay,
-        SettlementWindowSeconds     = settlementWindowSeconds,
-        UsesExchangeSettlement      = usesExchangeSettlement,
-        UsesRegularSessionClose     = usesRegularClose,
-        HasEarlyCloseHolidayRule    = hasEarlyCloseHolidayRule,
-        TimeFrameInSeconds          = timeFrameInSeconds,
-        CanDetectSettlementRollover = canDetectRollover,
-        IsOneMinuteOrLowerTimeFrame = isOneMinuteOrLower,
-        LookbackStartTimestamp      = lookbackStartTimestamp,
-        Settlements                 = getSettlementsHolderInstance(clampedMaxSettlements)
+        Id                       = assetId,
+        InstrumentType           = instrumentType,
+        SymbolRoot               = syminfo.root,
+        Symbol                   = syminfo.ticker,
+        Exchange                 = syminfo.prefix,
+        Class                    = assetClass,
+        ClassName                = className,
+        MinTick                  = syminfo.mintick,
+        PriceScale               = priceScale,
+        RegularSessionNewYork    = regularSessionNewYork,
+        SettlementMinuteOfDay    = settlementMinuteOfDay,
+        SettlementWindowSeconds  = settlementWindowSeconds,
+        HasEarlyCloseHolidayRule = hasEarlyCloseHolidayRule,
+        Settlements              = getSettlementsHolderInstance(clampedMaxSettlements)
     )
 
 
@@ -594,7 +564,7 @@ getOneMinuteSettlementInternal() =>
     reconstructedPrice
 
 
-method resolveSettlementItem(Asset this, Settlement settlementItem, bool isCurrentSettlement, bool isCustomSettlementActive, float roundedCustomSettlement, float previousSettlementPrice, int previousSettlementStartTime, bool previousWasFirstSettlement) =>
+method resolveSettlementItem(SettlementsHolder this, Settlement settlementItem, bool preferIntradayCutWhenReconstructed, bool isCurrentSettlement, bool isCustomSettlementActive, float roundedCustomSettlement, float previousSettlementPrice, int previousSettlementStartTime, bool previousWasFirstSettlement) =>
     settlementItem.PreviousPrice := previousSettlementPrice
 
     if ( isCurrentSettlement and isCustomSettlementActive )
@@ -602,18 +572,17 @@ method resolveSettlementItem(Asset this, Settlement settlementItem, bool isCurre
     else if ( settlementItem.IsHolidayCarryover and not( na(previousSettlementPrice) ) )
         settlementItem.Price := previousSettlementPrice
     else if ( settlementItem.StartedAtSettlementClose )
-        bool preferIntradayCut = ( not( this.UsesExchangeSettlement ) and not( this.UsesRegularSessionClose ) and not( na(settlementItem.ReconstructedPrice) ) )
-        if ( preferIntradayCut )
+        if ( preferIntradayCutWhenReconstructed and not( na(settlementItem.ReconstructedPrice) ) )
             settlementItem.Price := settlementItem.ReconstructedPrice
         else
-            float matchedSettlementPrice = this.Settlements.getLatestDailySettlementInWindow(settlementItem.StartTime, settlementItem.StartTime + FIVE_HOURS_IN_MILLISECONDS)
+            float matchedSettlementPrice = this.getLatestDailySettlementInWindow(settlementItem.StartTime, settlementItem.StartTime + FIVE_HOURS_IN_MILLISECONDS)
             if ( not( na(matchedSettlementPrice) ) )
                 settlementItem.Price := matchedSettlementPrice
             else if ( not( na(settlementItem.ReconstructedPrice) ) )
                 settlementItem.Price := settlementItem.ReconstructedPrice
     else
         int   minCloseTimestamp      = not( previousWasFirstSettlement ) ? ( previousSettlementStartTime + 1 ) : 0
-        float matchedSettlementPrice = this.Settlements.getLatestDailySettlementInWindow(minCloseTimestamp, settlementItem.StartTime)
+        float matchedSettlementPrice = this.getLatestDailySettlementInWindow(minCloseTimestamp, settlementItem.StartTime)
         if ( not( na(matchedSettlementPrice) ) )
             settlementItem.Price := matchedSettlementPrice
         else if ( not( na(settlementItem.ReconstructedPrice) ) )
@@ -622,26 +591,42 @@ method resolveSettlementItem(Asset this, Settlement settlementItem, bool isCurre
 
 
 export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement = false, float customSettlementPrice = na, bool holdSettlementAfterEarlyClose = true) =>
+    bool   usesExchangeSettlement          = ( ( syminfo.type == "futures" ) or ( syminfo.type == "future" ) )
+    bool   usesRegularSessionClose         = ( ( syminfo.type == "stock" ) or ( syminfo.type == "fund" ) or ( syminfo.type == "dr" ) or ( syminfo.type == "index" ) )
+    bool   preferIntradayCut               = ( not( usesExchangeSettlement ) and not( usesRegularSessionClose ) )
+    string dailySettlementTickerId         = usesExchangeSettlement ? ticker.modify(syminfo.tickerid, settlement_as_close = settlement_as_close.on) : ( usesRegularSessionClose ? ticker.modify(syminfo.tickerid, session = session.regular) : syminfo.tickerid )
+    var int  rawTimeFrameInSeconds         = timeframe.in_seconds()
+    var int  timeFrameInSeconds            = nz(rawTimeFrameInSeconds, 86400)
+    var int  maxRolloverTimeFrameSeconds   = ( ( this.SettlementMinuteOfDay % 60 ) == 0 ) ? 3600 : 1800
+    var bool canDetectRollover             = ( timeframe.isintraday and not( na(rawTimeFrameInSeconds) ) and ( rawTimeFrameInSeconds <= maxRolloverTimeFrameSeconds ) )
+    var bool isOneMinuteOrLower            = ( canDetectRollover and ( rawTimeFrameInSeconds > 0 ) and ( rawTimeFrameInSeconds <= 60 ) )
+    var int  calendarDaysLookback          = math.max(10, ( math.max(1, this.Settlements.MaxSize - 2) * 2 ) + 5)
+    var int  previousTradingDayTimestamp   = 0
+
+    varip int   lastReconstructedOneMinuteTimestamp = -1
+    varip float cachedOneMinuteSettlementPrice      = na
+
     int  currentTradingDayTimestamp = nz(time_tradingday)
-    bool isInLookbackWindow         = ( isEnabled and ( currentTradingDayTimestamp >= this.LookbackStartTimestamp ) )
+    int  lookbackStartTimestamp     = math.max(0, last_bar_time - ( calendarDaysLookback * ONE_DAY_IN_MILLISECONDS ))
+    bool isInLookbackWindow         = ( isEnabled and ( currentTradingDayTimestamp >= lookbackStartTimestamp ) )
     bool isBarInCurrentTradingDay   = isInLookbackWindow ? isBarInCurrentTradingDayInternal() : false
-    bool isNewTradingDay            = ( ( this.PreviousTradingDayTimestamp > 0 ) and ( currentTradingDayTimestamp != this.PreviousTradingDayTimestamp ) )
+    bool isNewTradingDay            = ( ( previousTradingDayTimestamp > 0 ) and ( currentTradingDayTimestamp != previousTradingDayTimestamp ) )
 
-    bool          isRegularSessionBar  = ( isEnabled and timeframe.isintraday ) ? this.isRegularSessionBar() : false
-    MarketSession nextMarketSession    = isRegularSessionBar ? MarketSession.Regular : MarketSession.Extended
-    this.PreviousMarketSession        := this.CurrentMarketSession
-    this.CurrentMarketSession         := nextMarketSession
-    this.PreviousTradingDayTimestamp  := currentTradingDayTimestamp
+    bool          isRegularSessionBar = ( isEnabled and timeframe.isintraday ) ? this.isRegularSessionBar() : false
+    MarketSession nextMarketSession   = isRegularSessionBar ? MarketSession.Regular : MarketSession.Extended
+    this.PreviousMarketSession       := this.CurrentMarketSession
+    this.CurrentMarketSession        := nextMarketSession
+    previousTradingDayTimestamp      := currentTradingDayTimestamp
 
-    bool  isSettlementRollover        = ( isInLookbackWindow and this.CanDetectSettlementRollover and ( this.PreviousMarketSession == MarketSession.Regular ) and ( this.CurrentMarketSession == MarketSession.Extended ) and not( isNewTradingDay ) and ( bar_index > 0 ) )
+    bool  isSettlementRollover        = ( isInLookbackWindow and canDetectRollover and ( this.PreviousMarketSession == MarketSession.Regular ) and ( this.CurrentMarketSession == MarketSession.Extended ) and not( isNewTradingDay ) and ( bar_index > 0 ) )
     bool  isCustomSettlementActive    = ( hasCustomSettlement and not( na(customSettlementPrice) ) and ( customSettlementPrice > 0.0 ) )
     float roundedCustomSettlement     = isCustomSettlementActive ? math.round_to_mintick(customSettlementPrice) : na
-    bool  shouldReconstructFromOneMin = ( isEnabled and not( isCustomSettlementActive ) and this.CanDetectSettlementRollover and ( this.TimeFrameInSeconds > 60 ) )
+    bool  shouldReconstructFromOneMin = ( isEnabled and not( isCustomSettlementActive ) and canDetectRollover and ( timeFrameInSeconds > 60 ) )
 
     if ( isEnabled and timeframe.isintraday )
         // 1. Official 1D Settlement Feed (evaluated only on the last 50 daily bars; confirmed bars only, Replay-safe)
         [dailyCloseTime, dailyClosePrice, prevDailyCloseTime, prevDailyClosePrice] = request.security(
-            this.DailySettlementTickerId,
+            dailySettlementTickerId,
             "1D",
             [time_close, close, time_close[1], close[1]],
             gaps                  = barmerge.gaps_off,
@@ -651,8 +636,8 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
         )
 
         // 2. 1-Minute Pre-Close Reconstruction (varip-guarded: runs once on bar 0 + first tick of today's Regular -> Extended transition)
-        float oneMinuteSettlementPrice = this.CachedOneMinuteSettlementPrice
-        if ( shouldReconstructFromOneMin and ( barstate.isfirst or ( isBarInCurrentTradingDay and isSettlementRollover and ( this.LastReconstructedOneMinuteTimestamp != time ) ) ) )
+        float oneMinuteSettlementPrice = cachedOneMinuteSettlementPrice
+        if ( shouldReconstructFromOneMin and ( barstate.isfirst or ( isBarInCurrentTradingDay and isSettlementRollover and ( lastReconstructedOneMinuteTimestamp != time ) ) ) )
             oneMinuteSettlementPrice := request.security(
                 syminfo.tickerid,
                 "1",
@@ -663,8 +648,8 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
                 calc_bars_count       = 1500
             )
             if ( isBarInCurrentTradingDay and isSettlementRollover )
-                this.CachedOneMinuteSettlementPrice      := oneMinuteSettlementPrice
-                this.LastReconstructedOneMinuteTimestamp := time
+                cachedOneMinuteSettlementPrice      := oneMinuteSettlementPrice
+                lastReconstructedOneMinuteTimestamp := time
 
         if ( isInLookbackWindow )
             SettlementsHolder settlementsHolder        = this.Settlements
@@ -702,7 +687,7 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
                 if ( isBarInCurrentTradingDay and not( isCustomSettlementActive ) )
                     if ( shouldReconstructFromOneMin and not( na(oneMinuteSettlementPrice) ) )
                         reconstructedPrice := oneMinuteSettlementPrice
-                    else if ( this.IsOneMinuteOrLowerTimeFrame and not( na(hlc3[1]) ) and not( na(close[1]) ) )
+                    else if ( isOneMinuteOrLower and not( na(hlc3[1]) ) and not( na(close[1]) ) )
                         bool uses30SecondWindow = ( this.SettlementWindowSeconds <= 30 )
                         reconstructedPrice := uses30SecondWindow ? math.round_to_mintick(( hlc3[1] + close[1] ) * 0.5) : math.round_to_mintick(hlc3[1])
                     else
@@ -777,8 +762,9 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
 
                 for [_, settlementItem] in settlementsHolder.MapSettlements
                     bool isCurrent = ( settlementItem.StartTime == currentSettlement.StartTime )
-                    this.resolveSettlementItem(
+                    settlementsHolder.resolveSettlementItem(
                         settlementItem,
+                        preferIntradayCut,
                         isCurrent,
                         isCustomSettlementActive,
                         roundedCustomSettlement,
