@@ -1,0 +1,355 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © PaMihChe
+
+//@version=6
+indicator("Goldbach Matrix", overlay = true, max_lines_count = 500, max_labels_count = 500, max_bars_back = 5000)
+
+import MihChe/HelperLibrary/1 as HelperLib
+import MihChe/AssetLibrary/1  as AssetLib
+
+
+//====================================================================
+// CONSTANTS, INPUT GROUPS & TOOLTIPS
+//====================================================================
+
+const string TIMEZONE_NEW_YORK = "America/New_York"
+
+const string GRP_ANCHORS    = "Dynamic Reference Anchors"
+const string GRP_SETTLEMENT = "Settlement Overrides"
+const string GRP_TABLE      = "Asset Diagnostics Table"
+
+const string TT_ENABLE      = "Master switch for AssetLibrary tracking, reference anchor drawings, and diagnostics."
+const string TT_MAX_DAYS    = "Number of recent trading days retained and rendered on the chart."
+const string TT_ACTIVE      = "Selects which reference anchor is highlighted as the active dynamic equilibrium price."
+const string TT_CUSTOM      = "Overrides the active settlement price with a manual level while preserving historical settlements."
+const string TT_EARLY_CLOSE = "Carries the prior official settlement forward when US Equity Index futures halt early (12:00-14:00 ET) on holidays."
+
+
+//====================================================================
+// INPUTS
+//====================================================================
+
+bool inEnableIndicator = input.bool(true, "Enable Goldbach Matrix", tooltip = TT_ENABLE)
+
+// 1. Dynamic Reference Anchors
+int                  inMaxTradingDays        = input.int(5,                               "Trading Days History", minval = 1, maxval = 20, tooltip = TT_MAX_DAYS, group = GRP_ANCHORS, active = inEnableIndicator)
+AssetLib.PriceAnchor inActiveAnchor          = input.enum(AssetLib.PriceAnchor.Settlement, "Active Dynamic Anchor",                        tooltip = TT_ACTIVE,   group = GRP_ANCHORS, active = inEnableIndicator)
+bool                 inShowAnchorLabels      = input.bool(true,                            "Show Anchor Labels",                                                  group = GRP_ANCHORS, active = inEnableIndicator)
+
+bool  inShowSettlement       = input.bool(true,       "Settlement",               inline = "anchSettle", group = GRP_ANCHORS, active = inEnableIndicator)
+color inSettlementColor      = input.color(#F59E0BFF, "",                         inline = "anchSettle", group = GRP_ANCHORS, active = ( inEnableIndicator and inShowSettlement ))
+
+bool  inShowDayOpen          = input.bool(true,       "Day Open (18:00 ET)",      inline = "anchDayOp",  group = GRP_ANCHORS, active = inEnableIndicator)
+color inDayOpenColor         = input.color(#3B82F6FF, "",                         inline = "anchDayOp",  group = GRP_ANCHORS, active = ( inEnableIndicator and inShowDayOpen ))
+
+bool  inShowPrevDayClose     = input.bool(false,      "Previous Day Close",       inline = "anchPrevCl", group = GRP_ANCHORS, active = inEnableIndicator)
+color inPrevDayCloseColor    = input.color(#94A3B8FF, "",                         inline = "anchPrevCl", group = GRP_ANCHORS, active = ( inEnableIndicator and inShowPrevDayClose ))
+
+bool  inShowMidnightOpen     = input.bool(true,       "Midnight Open (00:00 ET)", inline = "anchMidOp",  group = GRP_ANCHORS, active = inEnableIndicator)
+color inMidnightOpenColor    = input.color(#A855F7FF, "",                         inline = "anchMidOp",  group = GRP_ANCHORS, active = ( inEnableIndicator and inShowMidnightOpen ))
+
+bool  inShowRegularOpen      = input.bool(true,       "Regular Open (RTH)",       inline = "anchRthOp",  group = GRP_ANCHORS, active = inEnableIndicator)
+color inRegularOpenColor     = input.color(#10B981FF, "",                         inline = "anchRthOp",  group = GRP_ANCHORS, active = ( inEnableIndicator and inShowRegularOpen ))
+
+bool  inShowRegularClose     = input.bool(false,      "Regular Close (RTH)",      inline = "anchRthCl",  group = GRP_ANCHORS, active = inEnableIndicator)
+color inRegularCloseColor    = input.color(#EC4899FF, "",                         inline = "anchRthCl",  group = GRP_ANCHORS, active = ( inEnableIndicator and inShowRegularClose ))
+
+// 2. Settlement Overrides
+bool  inUseCustomSettlement   = input.bool(false, "Custom Settlement",                 inline = "custSettle", group = GRP_SETTLEMENT, active = inEnableIndicator)
+float inCustomSettlementPrice = input.float(0.0,  "",                  minval = 0.0,   inline = "custSettle", group = GRP_SETTLEMENT, tooltip = TT_CUSTOM, active = ( inEnableIndicator and inUseCustomSettlement ))
+bool  inHoldEarlyClose        = input.bool(true,  "Hold Early-Close Holiday Settlement",                      group = GRP_SETTLEMENT, tooltip = TT_EARLY_CLOSE, active = inEnableIndicator)
+
+// 3. Asset Diagnostics Table
+bool   inShowTable     = input.bool(true,        "Show Diagnostics Table",                                                                      inline = "diagTbl", group = GRP_TABLE, active = inEnableIndicator)
+string inTablePosition = input.string("Top Right", "", options = ["Top Right", "Bottom Right", "Top Left", "Bottom Left"], inline = "diagTbl", group = GRP_TABLE, active = ( inEnableIndicator and inShowTable ))
+
+
+//====================================================================
+// DRAWING TYPES & HOLDER (MAP-BASED, ZERO ARRAYS, ZERO MAP.KEYS)
+//====================================================================
+
+type AnchorSegmentDrawings
+    line  SegmentLine  = na
+    label SegmentLabel = na
+
+
+type TradingDayDrawings
+    AnchorSegmentDrawings SettlementSegment       = na
+    AnchorSegmentDrawings DayOpenSegment          = na
+    AnchorSegmentDrawings PreviousDayCloseSegment = na
+    AnchorSegmentDrawings MidnightOpenSegment     = na
+    AnchorSegmentDrawings RegularOpenSegment      = na
+    AnchorSegmentDrawings RegularCloseSegment     = na
+
+
+type DrawingsHolder
+    map<int, TradingDayDrawings> MapDrawings = na
+    int                          MaxSize     = 7
+
+
+method clearSegment(AnchorSegmentDrawings this) =>
+    if ( not( na(this.SegmentLine) ) )
+        this.SegmentLine.delete()
+        this.SegmentLine := na
+    if ( not( na(this.SegmentLabel) ) )
+        this.SegmentLabel.delete()
+        this.SegmentLabel := na
+    true
+
+
+method renderSegment(AnchorSegmentDrawings this, bool isVisible, int startTime, int endTime, float priceLevel, color lineColor, string lineStyle, int lineWidth, bool showLabel, string labelTitle, int minSafeTimestamp) =>
+    bool hasValidCoordinates = ( isVisible and not( na(startTime) ) and not( na(endTime) ) and not( na(priceLevel) ) and ( endTime >= minSafeTimestamp ) )
+    if ( not( hasValidCoordinates ) )
+        this.clearSegment()
+    else
+        int clampedStartTime = math.max(startTime, minSafeTimestamp)
+        int clampedEndTime   = math.max(clampedStartTime, endTime)
+
+        if ( na(this.SegmentLine) )
+            this.SegmentLine := line.new(clampedStartTime, priceLevel, clampedEndTime, priceLevel, xloc = xloc.bar_time, color = lineColor, style = lineStyle, width = lineWidth)
+        else
+            this.SegmentLine.set_xy1(clampedStartTime, priceLevel)
+            this.SegmentLine.set_xy2(clampedEndTime,   priceLevel)
+            this.SegmentLine.set_color(lineColor)
+            this.SegmentLine.set_style(lineStyle)
+            this.SegmentLine.set_width(lineWidth)
+
+        if ( showLabel )
+            string formattedLabelText = labelTitle + "  " + str.tostring(priceLevel, format.mintick)
+            if ( na(this.SegmentLabel) )
+                this.SegmentLabel := label.new(clampedEndTime, priceLevel, formattedLabelText, xloc = xloc.bar_time, style = label.style_label_left, color = #00000000, textcolor = lineColor, size = size.small)
+            else
+                this.SegmentLabel.set_xy(clampedEndTime, priceLevel)
+                this.SegmentLabel.set_text(formattedLabelText)
+                this.SegmentLabel.set_textcolor(lineColor)
+        else if ( not( na(this.SegmentLabel) ) )
+            this.SegmentLabel.delete()
+            this.SegmentLabel := na
+    true
+
+
+method updateSegmentEndTime(AnchorSegmentDrawings this, int newEndTime, float priceLevel) =>
+    if ( not( na(this.SegmentLine) ) and not( na(newEndTime) ) and not( na(priceLevel) ) )
+        this.SegmentLine.set_x2(newEndTime)
+        if ( not( na(this.SegmentLabel) ) )
+            this.SegmentLabel.set_xy(newEndTime, priceLevel)
+    true
+
+
+method deleteAll(TradingDayDrawings this) =>
+    this.SettlementSegment.clearSegment()
+    this.DayOpenSegment.clearSegment()
+    this.PreviousDayCloseSegment.clearSegment()
+    this.MidnightOpenSegment.clearSegment()
+    this.RegularOpenSegment.clearSegment()
+    this.RegularCloseSegment.clearSegment()
+    true
+
+
+createTradingDayDrawings() =>
+    TradingDayDrawings.new(
+        SettlementSegment       = AnchorSegmentDrawings.new(),
+        DayOpenSegment          = AnchorSegmentDrawings.new(),
+        PreviousDayCloseSegment = AnchorSegmentDrawings.new(),
+        MidnightOpenSegment     = AnchorSegmentDrawings.new(),
+        RegularOpenSegment      = AnchorSegmentDrawings.new(),
+        RegularCloseSegment     = AnchorSegmentDrawings.new()
+    )
+
+
+method clearAllDrawings(DrawingsHolder this) =>
+    for [_, dayDrawings] in this.MapDrawings
+        dayDrawings.deleteAll()
+    this.MapDrawings.clear()
+    true
+
+
+method enforceMaxSize(DrawingsHolder this) =>
+    while ( this.MapDrawings.size() > this.MaxSize )
+        for [oldestDayKey, oldestDrawings] in this.MapDrawings
+            oldestDrawings.deleteAll()
+            this.MapDrawings.remove(oldestDayKey)
+            break
+    true
+
+
+method getOrCreateDayDrawings(DrawingsHolder this, int tradingDayKey) =>
+    TradingDayDrawings dayDrawings = this.MapDrawings.get(tradingDayKey)
+    if ( na(dayDrawings) )
+        dayDrawings := createTradingDayDrawings()
+        this.MapDrawings.put(tradingDayKey, dayDrawings)
+        this.enforceMaxSize()
+    dayDrawings
+
+
+//====================================================================
+// FORMATTING HELPERS
+//====================================================================
+
+formatPriceValue(float priceValue) =>
+    na(priceValue) ? "—" : str.tostring(priceValue, format.mintick)
+
+
+formatNewYorkTimestamp(int unixTimestamp) =>
+    na(unixTimestamp) ? "—" : str.format_time(unixTimestamp, "MM/dd HH:mm", TIMEZONE_NEW_YORK)
+
+
+formatPriceWithTime(float priceValue, int unixTimestamp) =>
+    na(priceValue) ? "—" : ( str.tostring(priceValue, format.mintick) + "  (" + formatNewYorkTimestamp(unixTimestamp) + ")" )
+
+
+resolveTablePosition(string positionInput) =>
+    switch positionInput
+        "Bottom Right" => position.bottom_right
+        "Top Left"     => position.top_left
+        "Bottom Left"  => position.bottom_left
+        =>                position.top_right
+
+
+renderDiagnosticsCell(table diagnosticsTable, int rowIndex, string metricLabel, string metricValue, color valueTextColor, color rowBackgroundColor) =>
+    diagnosticsTable.cell(0, rowIndex, metricLabel, text_color = #94A3B8FF,     bgcolor = rowBackgroundColor, text_size = size.small, text_halign = text.align_left)
+    diagnosticsTable.cell(1, rowIndex, metricValue, text_color = valueTextColor, bgcolor = rowBackgroundColor, text_size = size.small, text_halign = text.align_right)
+    true
+
+
+//====================================================================
+// 1. SINGLE ASSET & DRAWINGS INITIALIZATION
+//====================================================================
+
+var AssetLib.Asset Asset = AssetLib.getAssetInstance(maxTradingDays = inMaxTradingDays)
+
+var DrawingsHolder ChartDrawings = DrawingsHolder.new(
+    MapDrawings = map.new<int, TradingDayDrawings>(),
+    MaxSize     = ( math.max(1, inMaxTradingDays) + 2 )
+)
+
+var table DiagnosticsTable = na
+
+
+//====================================================================
+// 2. ASSET UPDATE & CHART RENDERING
+//====================================================================
+
+plot(close, display = display.none)
+
+var int    CalendarLookbackDays = ( inMaxTradingDays + ( int(inMaxTradingDays / 5) * 2 ) + 3 )
+varip bool IsInLookbackWindow   = false
+if ( inEnableIndicator and not( IsInLookbackWindow ) and barstate.isnew )
+    IsInLookbackWindow := HelperLib.isBarInLookBackWindow("D", CalendarLookbackDays)
+
+if ( inEnableIndicator and IsInLookbackWindow )
+    Asset.update(
+        hasCustomSettlement           = inUseCustomSettlement,
+        customSettlementPrice         = inCustomSettlementPrice,
+        holdSettlementAfterEarlyClose = inHoldEarlyClose
+    )
+
+if ( barstate.islast )
+    if ( not( inEnableIndicator ) )
+        ChartDrawings.clearAllDrawings()
+        if ( not( na(DiagnosticsTable) ) )
+            DiagnosticsTable.delete()
+            DiagnosticsTable := na
+    else
+        int minSafeBarOffset = math.min(bar_index, 4800)
+        int minSafeTimestamp = nz(time[minSafeBarOffset], time)
+        int chartRightTime   = nz(time_close, time)
+
+        int totalStoredDays  = Asset.TradingDays.MapTradingDays.size()
+        int firstRenderedIdx = math.max(0, totalStoredDays - inMaxTradingDays)
+        int dayIterationIdx  = 0
+
+        TradingDayDrawings     previousRenderedDrawings = na
+        AssetLib.TradingDayInfo previousRenderedDayInfo = na
+
+        bool isSettlementPrimary   = ( inActiveAnchor == AssetLib.PriceAnchor.Settlement )
+        bool isDayOpenPrimary      = ( inActiveAnchor == AssetLib.PriceAnchor.DayOpen )
+        bool isPrevClosePrimary    = ( inActiveAnchor == AssetLib.PriceAnchor.PreviousDayClose )
+        bool isMidnightPrimary     = ( inActiveAnchor == AssetLib.PriceAnchor.MidnightOpen )
+        bool isRegularOpenPrimary  = ( inActiveAnchor == AssetLib.PriceAnchor.RegularOpen )
+        bool isRegularClosePrimary = ( inActiveAnchor == AssetLib.PriceAnchor.RegularClose )
+
+        for [dayKey, dayInfo] in Asset.TradingDays.MapTradingDays
+            TradingDayDrawings dayDrawings = ChartDrawings.getOrCreateDayDrawings(dayKey)
+            bool               shouldShow  = ( dayIterationIdx >= firstRenderedIdx )
+
+            if ( not( shouldShow ) )
+                // Keep prior settlement visible if the first visible day has not settled yet
+                bool keepCarryoverSettlement = ( ( dayIterationIdx == ( firstRenderedIdx - 1 ) ) and inShowSettlement and not( na(dayInfo.SettlementTime) ) )
+                if ( keepCarryoverSettlement )
+                    dayDrawings.DayOpenSegment.clearSegment()
+                    dayDrawings.PreviousDayCloseSegment.clearSegment()
+                    dayDrawings.MidnightOpenSegment.clearSegment()
+                    dayDrawings.RegularOpenSegment.clearSegment()
+                    dayDrawings.RegularCloseSegment.clearSegment()
+                    dayDrawings.SettlementSegment.renderSegment(true, dayInfo.SettlementTime, chartRightTime, dayInfo.SettlementPrice, inSettlementColor, isSettlementPrimary ? line.style_solid : line.style_dashed, isSettlementPrimary ? 2 : 1, inShowAnchorLabels, "SETTLE", minSafeTimestamp)
+                    previousRenderedDrawings := dayDrawings
+                    previousRenderedDayInfo  := dayInfo
+                else
+                    dayDrawings.deleteAll()
+            else
+                // Terminate prior day's continuous anchor segments cleanly at today's corresponding anchor timestamp
+                if ( not( na(previousRenderedDrawings) ) and not( na(previousRenderedDayInfo) ) )
+                    if ( not( na(dayInfo.OpenTime) ) )
+                        previousRenderedDrawings.DayOpenSegment.updateSegmentEndTime(dayInfo.OpenTime, previousRenderedDayInfo.OpenPrice)
+                        previousRenderedDrawings.PreviousDayCloseSegment.updateSegmentEndTime(dayInfo.OpenTime, previousRenderedDayInfo.PreviousClosePrice)
+                    if ( not( na(dayInfo.MidnightOpenTime) ) )
+                        previousRenderedDrawings.MidnightOpenSegment.updateSegmentEndTime(dayInfo.MidnightOpenTime, previousRenderedDayInfo.MidnightOpenPrice)
+                    if ( not( na(dayInfo.RegularOpenTime) ) )
+                        previousRenderedDrawings.RegularOpenSegment.updateSegmentEndTime(dayInfo.RegularOpenTime, previousRenderedDayInfo.RegularOpenPrice)
+                    if ( not( na(dayInfo.RegularCloseTime) ) )
+                        previousRenderedDrawings.RegularCloseSegment.updateSegmentEndTime(dayInfo.RegularCloseTime, previousRenderedDayInfo.RegularClosePrice)
+                    if ( not( na(dayInfo.SettlementTime) ) )
+                        previousRenderedDrawings.SettlementSegment.updateSegmentEndTime(dayInfo.SettlementTime, previousRenderedDayInfo.SettlementPrice)
+
+                dayDrawings.SettlementSegment.renderSegment(inShowSettlement, dayInfo.SettlementTime, chartRightTime, dayInfo.SettlementPrice, inSettlementColor, isSettlementPrimary ? line.style_solid : line.style_dashed, isSettlementPrimary ? 2 : 1, inShowAnchorLabels, dayInfo.IsHolidayCarryover ? "SETTLE (HOL)" : "SETTLE", minSafeTimestamp)
+                dayDrawings.DayOpenSegment.renderSegment(inShowDayOpen, dayInfo.OpenTime, chartRightTime, dayInfo.OpenPrice, inDayOpenColor, isDayOpenPrimary ? line.style_solid : line.style_dotted, isDayOpenPrimary ? 2 : 1, inShowAnchorLabels, "18:00 OPEN", minSafeTimestamp)
+                dayDrawings.PreviousDayCloseSegment.renderSegment(inShowPrevDayClose, dayInfo.OpenTime, chartRightTime, dayInfo.PreviousClosePrice, inPrevDayCloseColor, isPrevClosePrimary ? line.style_solid : line.style_dotted, isPrevClosePrimary ? 2 : 1, inShowAnchorLabels, "PREV CLOSE", minSafeTimestamp)
+                dayDrawings.MidnightOpenSegment.renderSegment(inShowMidnightOpen, dayInfo.MidnightOpenTime, chartRightTime, dayInfo.MidnightOpenPrice, inMidnightOpenColor, isMidnightPrimary ? line.style_solid : line.style_dashed, isMidnightPrimary ? 2 : 1, inShowAnchorLabels, "00:00 OPEN", minSafeTimestamp)
+                dayDrawings.RegularOpenSegment.renderSegment(inShowRegularOpen, dayInfo.RegularOpenTime, chartRightTime, dayInfo.RegularOpenPrice, inRegularOpenColor, isRegularOpenPrimary ? line.style_solid : line.style_dashed, isRegularOpenPrimary ? 2 : 1, inShowAnchorLabels, "RTH OPEN", minSafeTimestamp)
+                dayDrawings.RegularCloseSegment.renderSegment(inShowRegularClose, dayInfo.RegularCloseTime, chartRightTime, dayInfo.RegularClosePrice, inRegularCloseColor, isRegularClosePrimary ? line.style_solid : line.style_dotted, isRegularClosePrimary ? 2 : 1, inShowAnchorLabels, "RTH CLOSE", minSafeTimestamp)
+
+                previousRenderedDrawings := dayDrawings
+                previousRenderedDayInfo  := dayInfo
+
+            dayIterationIdx += 1
+
+        // 3. AssetLibrary Live Diagnostics Table
+        if ( not( inShowTable ) )
+            if ( not( na(DiagnosticsTable) ) )
+                DiagnosticsTable.delete()
+                DiagnosticsTable := na
+        else
+            var string lastRenderedTablePosition = ""
+            if ( na(DiagnosticsTable) or ( lastRenderedTablePosition != inTablePosition ) )
+                if ( not( na(DiagnosticsTable) ) )
+                    DiagnosticsTable.delete()
+                DiagnosticsTable          := table.new(resolveTablePosition(inTablePosition), 2, 14, bgcolor = #0F172AE6, border_color = #334155FF, border_width = 1, frame_color = #475569FF, frame_width = 1)
+                lastRenderedTablePosition := inTablePosition
+
+            AssetLib.TradingDayInfo currentDay    = Asset.getCurrentTradingDay()
+            AssetLib.TradingDayInfo previousDay   = Asset.getPreviousTradingDay()
+            AssetLib.MarketSession  marketSession = Asset.getCurrentMarketSession()
+            float                   activePrice   = Asset.getActiveAnchorPrice(inActiveAnchor)
+
+            color headerBgColor = #1E293BFF
+            color evenRowBg     = #0F172AE6
+            color oddRowBg      = #162033E6
+            color sessionColor  = ( marketSession == AssetLib.MarketSession.Regular ) ? #10B981FF : #F59E0BFF
+
+            DiagnosticsTable.cell(0, 0, Asset.Exchange + ":" + Asset.Symbol + " (" + Asset.InstrumentType + ")", text_color = #F8FAFCFF, bgcolor = headerBgColor, text_size = size.small, text_halign = text.align_left,  text_formatting = text.format_bold)
+            DiagnosticsTable.cell(1, 0, Asset.getClassName(),                                                    text_color = #38BDF8FF, bgcolor = headerBgColor, text_size = size.small, text_halign = text.align_right, text_formatting = text.format_bold)
+
+            renderDiagnosticsCell(DiagnosticsTable, 1,  "MinTick / PriceScale",  str.tostring(Asset.MinTick) + "  |  x" + str.tostring(Asset.PriceScale),                                                                                                                               #E2E8F0FF, oddRowBg)
+            renderDiagnosticsCell(DiagnosticsTable, 2,  "Market Session (ET)",   str.tostring(marketSession) + "  [" + str.substring(Asset.Class.getRegularSessionNewYork(), 0, 9) + "]",                                                                                               sessionColor, evenRowBg)
+            renderDiagnosticsCell(DiagnosticsTable, 3,  "Active Anchor (" + str.tostring(inActiveAnchor) + ")", formatPriceValue(activePrice),                                                                                                                                         #FBBF24FF, oddRowBg)
+            renderDiagnosticsCell(DiagnosticsTable, 4,  "Day Open (18:00)",      na(currentDay) ? "—" : formatPriceWithTime(currentDay.OpenPrice,          currentDay.OpenTime),                                                                                                        inDayOpenColor, evenRowBg)
+            renderDiagnosticsCell(DiagnosticsTable, 5,  "Midnight Open (00:00)", na(currentDay) ? "—" : formatPriceWithTime(currentDay.MidnightOpenPrice,  currentDay.MidnightOpenTime),                                                                                                inMidnightOpenColor, oddRowBg)
+            renderDiagnosticsCell(DiagnosticsTable, 6,  "Regular Open (RTH)",    na(currentDay) ? "—" : formatPriceWithTime(currentDay.RegularOpenPrice,   currentDay.RegularOpenTime),                                                                                                 inRegularOpenColor, evenRowBg)
+            renderDiagnosticsCell(DiagnosticsTable, 7,  "Regular Close (RTH)",   na(currentDay) ? "—" : formatPriceWithTime(currentDay.RegularClosePrice,  currentDay.RegularCloseTime),                                                                                                #E2E8F0FF, oddRowBg)
+            renderDiagnosticsCell(DiagnosticsTable, 8,  "Today Settlement",      na(currentDay) or na(currentDay.SettlementTime) ? "Pending (" + str.tostring(int(Asset.Class.getSettlementMinuteOfDay() / 60)) + ":" + str.format("{0,number,00}", Asset.Class.getSettlementMinuteOfDay() % 60) + " ET)" : formatPriceWithTime(currentDay.SettlementPrice, currentDay.SettlementTime), inSettlementColor, evenRowBg)
+            renderDiagnosticsCell(DiagnosticsTable, 9,  "Prior Settlement",      na(previousDay) ? ( na(currentDay) ? "—" : formatPriceValue(currentDay.PreviousSettlementPrice) ) : ( formatPriceWithTime(previousDay.SettlementPrice, previousDay.SettlementTime) + ( previousDay.IsHolidayCarryover ? " [HOL]" : "" ) ), #FDE68AFF, oddRowBg)
+            renderDiagnosticsCell(DiagnosticsTable, 10, "Previous Day Close",    na(currentDay) ? "—" : formatPriceValue(currentDay.PreviousClosePrice),                                                                                                                                #CBD5E1FF, evenRowBg)
+            renderDiagnosticsCell(DiagnosticsTable, 11, "Live Day Close",        na(currentDay) ? "—" : formatPriceWithTime(currentDay.ClosePrice,         currentDay.CloseTime),                                                                                                       #E2E8F0FF, oddRowBg)
+            renderDiagnosticsCell(DiagnosticsTable, 12, "Day High / Low",        na(currentDay) ? "—" : ( formatPriceValue(currentDay.HighPrice) + "  /  " + formatPriceValue(currentDay.LowPrice) ),                                                                                   #E2E8F0FF, evenRowBg)
+            renderDiagnosticsCell(DiagnosticsTable, 13, "Day Bars / Stored Days", na(currentDay) ? "—" : ( str.tostring(currentDay.BarCount) + " bars  |  " + str.tostring(totalStoredDays) + " days" ),                                                                               #94A3B8FF, oddRowBg)

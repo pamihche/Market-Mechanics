@@ -4,6 +4,8 @@
 //@version=6
 library("AssetLibrary", overlay = true)
 
+import MihChe/HelperLibrary/1 as HelperLib
+
 
 //====================================================================
 // CONSTANTS
@@ -18,8 +20,6 @@ const string REGULAR_SESSION_INDEX  = "0930-1600:1234567"  // US / Global Indice
 const string REGULAR_SESSION_FOREX  = "0800-1500:1234567"  // CME FX & Spot FX NY Cut (08:00 -> 15:00 ET)
 const string REGULAR_SESSION_ENERGY = "0900-1430:1234567"  // NYMEX Energy (09:00 -> 14:30 ET)
 const string REGULAR_SESSION_METALS = "0820-1330:1234567"  // COMEX Metals (08:20 -> 13:30 ET)
-
-const int ONE_DAY_IN_MILLISECONDS = 86400000
 
 
 //====================================================================
@@ -41,6 +41,15 @@ export enum AssetClass
 export enum MarketSession
     Regular  = 'Regular (RTH)'
     Extended = 'Extended (ETH)'
+
+
+export enum PriceAnchor
+    Settlement       = 'Settlement'
+    DayOpen          = 'Day Open'
+    PreviousDayClose = 'Previous Day Close'
+    RegularOpen      = 'Regular Open (RTH)'
+    RegularClose     = 'Regular Close (RTH)'
+    MidnightOpen     = 'Midnight Open (00:00 ET)'
 
 
 export method getRegularSessionNewYork(AssetClass this) =>
@@ -101,37 +110,47 @@ export type Assets
     array<int>    CorrelatedAssetsIds = na
 
 
-export type Settlement
-    int   StartTime                = 0
-    int   EndTime                  = 0
-    int   BarCount                 = 0
-    float Price                    = na
-    float OfficialPrice            = na
-    float PreviousPrice            = na
-    bool  StartedAtSettlementClose = false
-    bool  RolledIntoNewTradingDay  = false
-    bool  IsHolidayCarryover       = false
-    float HighPrice                = na
-    float LowPrice                 = na
+export type TradingDayInfo
+    varip int   TradingDayTimestamp     = na
+    varip int   OpenTime                = na
+    varip float OpenPrice               = na
+    varip int   MidnightOpenTime        = na
+    varip float MidnightOpenPrice       = na
+    varip int   RegularOpenTime         = na
+    varip float RegularOpenPrice        = na
+    varip int   RegularCloseTime        = na
+    varip float RegularClosePrice       = na
+    varip int   SettlementTime          = na
+    varip float SettlementPrice         = na
+    varip float OfficialSettlementPrice = na
+    varip float PreviousSettlementPrice = na
+    varip int   CloseTime               = na
+    varip float ClosePrice              = na
+    varip float PreviousClosePrice      = na
+    varip bool  IsHolidayCarryover      = false
+    varip int   BarCount                = 0
+    varip float HighPrice               = na
+    varip float LowPrice                = na
 
 
-export type SettlementsHolder
-    map<int, Settlement> MapSettlements    = na
-    Settlement           CurrentSettlement = na
-    int                  MaxSize           = 7
+export type TradingDaysHolder
+    varip map<int, TradingDayInfo> MapTradingDays     = na
+    varip TradingDayInfo           PreviousTradingDay = na
+    varip TradingDayInfo           CurrentTradingDay  = na
+    varip int                      MaxSize            = 7
 
 
 export type Asset
-    int               Id                   = 0
-    string            InstrumentType       = ""
-    string            SymbolRoot           = ""
-    string            Symbol               = ""
-    string            Exchange             = ""
-    AssetClass        Class                = AssetClass.UsEquityIndex
-    float             MinTick              = 0.25
-    float             PriceScale           = 1.0
-    MarketSession     CurrentMarketSession = MarketSession.Extended
-    SettlementsHolder Settlements          = na
+    int                     Id                 = 0
+    string                  InstrumentType     = ""
+    string                  SymbolRoot         = ""
+    string                  Symbol             = ""
+    string                  Exchange           = ""
+    AssetClass              Class              = AssetClass.UsEquityIndex
+    float                   MinTick            = 0.25
+    float                   PriceScale         = 1.0
+    varip bool              IsInRegularSession = false
+    varip TradingDaysHolder TradingDays        = na
 
 
 //====================================================================
@@ -277,43 +296,57 @@ export getAssetsInstance(bool enableSecondAsset = true, bool enableThirdAsset = 
 
 
 //====================================================================
-// SETTLEMENTS HOLDER METHODS
+// TRADING DAY & TRADING DAYS HOLDER METHODS
 //====================================================================
 
-export getSettlementsHolderInstance(int maxSettlements = 5) =>
-    int clampedMaxSettlements = math.max(1, maxSettlements)
-    SettlementsHolder.new(
-        MapSettlements    = map.new<int, Settlement>(),
-        CurrentSettlement = na,
-        MaxSize           = ( clampedMaxSettlements + 2 )
+export method getAnchorPrice(TradingDayInfo this, PriceAnchor anchor = PriceAnchor.Settlement) =>
+    switch anchor
+        PriceAnchor.Settlement       => this.SettlementPrice
+        PriceAnchor.DayOpen          => this.OpenPrice
+        PriceAnchor.PreviousDayClose => this.PreviousClosePrice
+        PriceAnchor.RegularOpen      => this.RegularOpenPrice
+        PriceAnchor.RegularClose     => this.RegularClosePrice
+        PriceAnchor.MidnightOpen     => this.MidnightOpenPrice
+
+
+export method getAnchorTime(TradingDayInfo this, PriceAnchor anchor = PriceAnchor.Settlement) =>
+    switch anchor
+        PriceAnchor.Settlement       => this.SettlementTime
+        PriceAnchor.DayOpen          => this.OpenTime
+        PriceAnchor.PreviousDayClose => this.OpenTime
+        PriceAnchor.RegularOpen      => this.RegularOpenTime
+        PriceAnchor.RegularClose     => this.RegularCloseTime
+        PriceAnchor.MidnightOpen     => this.MidnightOpenTime
+
+
+export getTradingDaysHolderInstance(int maxTradingDays = 5) =>
+    int clampedMaxTradingDays = math.max(1, maxTradingDays)
+    TradingDaysHolder.new(
+        MapTradingDays     = map.new<int, TradingDayInfo>(),
+        PreviousTradingDay = na,
+        CurrentTradingDay  = na,
+        MaxSize            = ( clampedMaxTradingDays + 2 )
     )
 
 
-method enforceMaxSize(SettlementsHolder this) =>
-    while ( this.MapSettlements.size() > this.MaxSize )
-        for [oldestStartTime, _] in this.MapSettlements
-            this.MapSettlements.remove(oldestStartTime)
+method enforceMaxSize(TradingDaysHolder this) =>
+    while ( this.MapTradingDays.size() > this.MaxSize )
+        for [oldestDayTimestamp, _] in this.MapTradingDays
+            this.MapTradingDays.remove(oldestDayTimestamp)
             break
     true
 
 
-method registerSettlement(SettlementsHolder this, Settlement newSettlement) =>
-    this.CurrentSettlement := newSettlement
-    this.MapSettlements.put(newSettlement.StartTime, newSettlement)
+method registerTradingDay(TradingDaysHolder this, TradingDayInfo newTradingDay) =>
+    this.PreviousTradingDay := this.CurrentTradingDay
+    this.CurrentTradingDay  := newTradingDay
+    this.MapTradingDays.put(newTradingDay.TradingDayTimestamp, newTradingDay)
     this.enforceMaxSize()
     true
 
 
-export method getCurrentSettlement(SettlementsHolder this) =>
-    this.CurrentSettlement
-
-
-export method getCurrentSettlementPrice(SettlementsHolder this) =>
-    na(this.CurrentSettlement) ? na : this.CurrentSettlement.Price
-
-
 //====================================================================
-// ASSET DETECTION, SESSIONS & SETTLEMENT LIFECYCLE
+// ASSET DETECTION, SESSIONS & TRADING DAY LIFECYCLE
 //====================================================================
 
 isCurrencyCode(string currencyCode) =>
@@ -440,7 +473,7 @@ resolvePriceScale(AssetClass assetClass) =>
     priceScale
 
 
-export getAssetInstance(int assetId = 0, int maxSettlements = 5) =>
+export getAssetInstance(int assetId = 0, int maxTradingDays = 5) =>
     AssetClass assetClass = resolveChartAssetClass()
     Asset.new(
         Id             = assetId,
@@ -451,7 +484,7 @@ export getAssetInstance(int assetId = 0, int maxSettlements = 5) =>
         Class          = assetClass,
         MinTick        = syminfo.mintick,
         PriceScale     = resolvePriceScale(assetClass),
-        Settlements    = getSettlementsHolderInstance(maxSettlements)
+        TradingDays    = getTradingDaysHolderInstance(maxTradingDays)
     )
 
 
@@ -464,24 +497,35 @@ export method isRegularSessionBar(Asset this) =>
 
 
 export method getCurrentMarketSession(Asset this) =>
-    this.CurrentMarketSession
+    this.IsInRegularSession ? MarketSession.Regular : MarketSession.Extended
 
 
-export method getCurrentSettlement(Asset this) =>
-    this.Settlements.getCurrentSettlement()
+export method getCurrentTradingDay(Asset this) =>
+    this.TradingDays.CurrentTradingDay
+
+
+export method getPreviousTradingDay(Asset this) =>
+    this.TradingDays.PreviousTradingDay
+
+
+export method getActiveAnchorPrice(Asset this, PriceAnchor anchor = PriceAnchor.Settlement) =>
+    TradingDayInfo currentDay  = this.TradingDays.CurrentTradingDay
+    TradingDayInfo previousDay = this.TradingDays.PreviousTradingDay
+    float      activePrice = na
+
+    if ( not( na(currentDay) ) )
+        switch anchor
+            PriceAnchor.DayOpen          => activePrice := currentDay.OpenPrice
+            PriceAnchor.PreviousDayClose => activePrice := currentDay.PreviousClosePrice
+            PriceAnchor.RegularOpen      => activePrice := not( na(currentDay.RegularOpenPrice) )  ? currentDay.RegularOpenPrice  : ( not( na(previousDay) ) ? previousDay.RegularOpenPrice  : na )
+            PriceAnchor.RegularClose     => activePrice := not( na(currentDay.RegularClosePrice) ) ? currentDay.RegularClosePrice : ( not( na(previousDay) ) ? previousDay.RegularClosePrice : na )
+            PriceAnchor.MidnightOpen     => activePrice := not( na(currentDay.MidnightOpenPrice) ) ? currentDay.MidnightOpenPrice : ( not( na(previousDay) ) ? previousDay.MidnightOpenPrice : na )
+            PriceAnchor.Settlement       => activePrice := not( na(currentDay.SettlementPrice) )   ? currentDay.SettlementPrice   : ( not( na(previousDay) ) and not( na(previousDay.SettlementPrice) ) ? previousDay.SettlementPrice : currentDay.PreviousSettlementPrice )
+    activePrice
 
 
 export method getCurrentSettlementPrice(Asset this) =>
-    this.Settlements.getCurrentSettlementPrice()
-
-
-isBarInCurrentTradingDayInternal() =>
-    varip int cachedTradingDayTimestamp = 0
-    varip int cachedDailyCloseTimestamp = 0
-    if ( barstate.isnew and ( time_tradingday != cachedTradingDayTimestamp ) )
-        cachedTradingDayTimestamp := time_tradingday
-        cachedDailyCloseTimestamp := nz(time_close("1D"))
-    ( cachedDailyCloseTimestamp > last_bar_time )
+    this.getActiveAnchorPrice(PriceAnchor.Settlement)
 
 
 getOneMinuteSettlementInternal() =>
@@ -502,10 +546,10 @@ getOneMinuteSettlementInternal() =>
 
 
 export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement = false, float customSettlementPrice = na, bool holdSettlementAfterEarlyClose = true) =>
-    bool   usesExchangeSettlement          = ( ( syminfo.type == "futures" ) or ( syminfo.type == "future" ) )
-    bool   usesRegularSessionClose         = ( ( syminfo.type == "stock" ) or ( syminfo.type == "fund" ) or ( syminfo.type == "dr" ) or ( syminfo.type == "index" ) )
-    bool   preferIntradayCut               = ( not( usesExchangeSettlement ) and not( usesRegularSessionClose ) )
-    string dailySettlementTickerId         = usesExchangeSettlement ? ticker.modify(syminfo.tickerid, settlement_as_close = settlement_as_close.on) : ( usesRegularSessionClose ? ticker.modify(syminfo.tickerid, session = session.regular) : syminfo.tickerid )
+    var bool   usesExchangeSettlement      = ( ( syminfo.type == "futures" ) or ( syminfo.type == "future" ) )
+    var bool   usesRegularSessionClose     = ( ( syminfo.type == "stock" ) or ( syminfo.type == "fund" ) or ( syminfo.type == "dr" ) or ( syminfo.type == "index" ) )
+    var bool   preferIntradayCut           = ( not( usesExchangeSettlement ) and not( usesRegularSessionClose ) )
+    var string dailySettlementTickerId     = usesExchangeSettlement ? ticker.modify(syminfo.tickerid, settlement_as_close = settlement_as_close.on) : ( usesRegularSessionClose ? ticker.modify(syminfo.tickerid, session = session.regular) : syminfo.tickerid )
     var string regularSessionNewYork       = this.Class.getRegularSessionNewYork()
     var int    settlementMinuteOfDay       = this.Class.getSettlementMinuteOfDay()
     var bool   uses30SecondWindow          = ( this.Class.getSettlementWindowSeconds() <= 30 )
@@ -515,32 +559,26 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
     var int    maxRolloverSeconds          = ( ( settlementMinuteOfDay % 60 ) == 0 ) ? 3600 : 1800
     var bool   canDetectRollover           = ( timeframe.isintraday and not( na(rawTimeFrameInSeconds) ) and ( rawTimeFrameInSeconds <= maxRolloverSeconds ) )
     var bool   isOneMinuteOrLower          = ( canDetectRollover and ( rawTimeFrameInSeconds > 0 ) and ( rawTimeFrameInSeconds <= 60 ) )
-    var int    calendarDaysLookback        = math.max(10, ( math.max(1, this.Settlements.MaxSize - 2) * 2 ) + 5)
-    var int    previousTradingDayTimestamp = 0
-    var int    previousSettlementStartTime = 0
 
-    varip int   lastReconstructedOneMinuteTimestamp = -1
-    varip float cachedOneMinuteSettlementPrice      = na
-
-    int  currentTradingDayTimestamp = nz(time_tradingday)
-    int  lookbackStartTimestamp     = math.max(0, last_bar_time - ( calendarDaysLookback * ONE_DAY_IN_MILLISECONDS ))
-    bool isInLookbackWindow         = ( isEnabled and ( currentTradingDayTimestamp >= lookbackStartTimestamp ) )
-    bool isBarInCurrentTradingDay   = isInLookbackWindow ? isBarInCurrentTradingDayInternal() : false
-    bool isNewTradingDay            = ( ( previousTradingDayTimestamp > 0 ) and ( currentTradingDayTimestamp != previousTradingDayTimestamp ) )
-
-    bool          isRegularSessionBar  = ( isEnabled and timeframe.isintraday ) ? not( na(time(timeframe.period, regularSessionNewYork, TIMEZONE_NEW_YORK)) ) : false
-    MarketSession nextMarketSession    = isRegularSessionBar ? MarketSession.Regular : MarketSession.Extended
-    bool          isSettlementRollover = ( isInLookbackWindow and canDetectRollover and ( this.CurrentMarketSession == MarketSession.Regular ) and ( nextMarketSession == MarketSession.Extended ) and not( isNewTradingDay ) and ( bar_index > 0 ) )
-    this.CurrentMarketSession         := nextMarketSession
-    previousTradingDayTimestamp       := currentTradingDayTimestamp
+    varip int   lastReconstructedOneMinuteTime = -1
+    varip float cachedOneMinuteSettlementPrice = na
 
     bool  isCustomSettlementActive    = ( hasCustomSettlement and not( na(customSettlementPrice) ) and ( customSettlementPrice > 0.0 ) )
     float roundedCustomSettlement     = isCustomSettlementActive ? math.round_to_mintick(customSettlementPrice) : na
     bool  shouldReconstructFromOneMin = ( isEnabled and not( isCustomSettlementActive ) and canDetectRollover and ( timeFrameInSeconds > 60 ) )
+    bool  isBarInCurrentTradingDay    = isEnabled ? HelperLib.isBarInCurrentTradingDay() : false
+    bool  isRegularSessionBar         = ( isEnabled and timeframe.isintraday ) ? not( na(time(timeframe.period, regularSessionNewYork, TIMEZONE_NEW_YORK)) ) : false
+    bool  isIntradayRolloverSeries    = ( canDetectRollover and isRegularSessionBar[1] and not( isRegularSessionBar ) and ( time_tradingday == time_tradingday[1] ) and ( bar_index > 0 ) )
+
+    int   dailyCloseTime           = na
+    float dailyClosePrice          = na
+    int   prevDailyCloseTime       = na
+    float prevDailyClosePrice      = na
+    float oneMinuteSettlementPrice = cachedOneMinuteSettlementPrice
 
     if ( isEnabled and timeframe.isintraday )
         // 1. Official 1D Settlement Feed (evaluated only on the last 50 daily bars; confirmed bars only, Replay-safe)
-        [dailyCloseTime, dailyClosePrice, prevDailyCloseTime, prevDailyClosePrice] = request.security(
+        [fetchedDailyCloseTime, fetchedDailyClosePrice, fetchedPrevDailyCloseTime, fetchedPrevDailyClosePrice] = request.security(
             dailySettlementTickerId,
             "1D",
             [time_close, close, time_close[1], close[1]],
@@ -549,10 +587,13 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
             ignore_invalid_symbol = true,
             calc_bars_count       = 50
         )
+        dailyCloseTime      := fetchedDailyCloseTime
+        dailyClosePrice     := fetchedDailyClosePrice
+        prevDailyCloseTime  := fetchedPrevDailyCloseTime
+        prevDailyClosePrice := fetchedPrevDailyClosePrice
 
-        // 2. 1-Minute Pre-Close Reconstruction (varip-guarded: runs once on bar 0 + first tick of today's Regular -> Extended transition)
-        float oneMinuteSettlementPrice = cachedOneMinuteSettlementPrice
-        if ( shouldReconstructFromOneMin and ( barstate.isfirst or ( isBarInCurrentTradingDay and isSettlementRollover and ( lastReconstructedOneMinuteTimestamp != time ) ) ) )
+        // 2. 1-Minute Pre-Close Reconstruction (varip-guarded: runs once on first bar + first tick of today's Regular -> Extended transition)
+        if ( shouldReconstructFromOneMin and ( barstate.isfirst or ( isBarInCurrentTradingDay and isIntradayRolloverSeries and ( lastReconstructedOneMinuteTime != time ) ) ) )
             oneMinuteSettlementPrice := request.security(
                 syminfo.tickerid,
                 "1",
@@ -562,25 +603,94 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
                 ignore_invalid_symbol = true,
                 calc_bars_count       = 1500
             )
-            if ( isBarInCurrentTradingDay and isSettlementRollover )
-                cachedOneMinuteSettlementPrice      := oneMinuteSettlementPrice
-                lastReconstructedOneMinuteTimestamp := time
+            if ( isBarInCurrentTradingDay and isIntradayRolloverSeries )
+                cachedOneMinuteSettlementPrice := oneMinuteSettlementPrice
+                lastReconstructedOneMinuteTime := time
 
-        if ( isInLookbackWindow )
-            SettlementsHolder settlementsHolder       = this.Settlements
-            Settlement        currentSettlement       = settlementsHolder.CurrentSettlement
-            int               effectiveBarTime        = ( barstate.islast and barstate.ishistory ) ? math.max(nz(time_close, time), timenow) : ( barstate.isconfirmed ? nz(time_close, time) : time )
-            bool              isCurrentDailyConfirmed = ( not( na(dailyCloseTime) ) and not( na(dailyClosePrice) ) and ( dailyCloseTime <= effectiveBarTime ) )
-            bool              isPrevDailyConfirmed    = ( not( na(prevDailyCloseTime) ) and not( na(prevDailyClosePrice) ) and ( prevDailyCloseTime <= effectiveBarTime ) )
+    // 3. Per-Bar TradingDayInfo State Machine (strictly isolated from request.security hoisting)
+    varip int previousTradingDayTimestamp = 0
+    varip int lastEvaluatedBarOpenTime    = -1
 
-            // A. Transition from Regular (RTH) -> Extended (ETH): New Daily Settlement
+    int  currentTradingDayTimestamp = nz(time_tradingday)
+    bool isFirstTickOfBar           = ( isEnabled and ( lastEvaluatedBarOpenTime != time ) )
+    bool isNewTradingDay            = false
+    bool isSettlementRollover       = false
+
+    if ( isFirstTickOfBar )
+        lastEvaluatedBarOpenTime    := time
+        isNewTradingDay             := ( ( previousTradingDayTimestamp > 0 ) and ( currentTradingDayTimestamp != previousTradingDayTimestamp ) )
+        isSettlementRollover        := ( canDetectRollover and this.IsInRegularSession and not( isRegularSessionBar ) and not( isNewTradingDay ) and not( na(this.TradingDays.CurrentTradingDay) ) )
+        this.IsInRegularSession     := isRegularSessionBar
+        previousTradingDayTimestamp := currentTradingDayTimestamp
+
+    if ( isEnabled and timeframe.isintraday )
+
+        TradingDaysHolder tradingDaysHolder       = this.TradingDays
+        TradingDayInfo    currentDay              = tradingDaysHolder.CurrentTradingDay
+        int               effectiveBarTime        = ( barstate.islast and barstate.ishistory ) ? math.max(nz(time_close, time), timenow) : ( barstate.isconfirmed ? nz(time_close, time) : time )
+        bool              isCurrentDailyConfirmed = ( not( na(dailyCloseTime) ) and not( na(dailyClosePrice) ) and ( dailyCloseTime <= effectiveBarTime ) )
+        bool              isPrevDailyConfirmed    = ( not( na(prevDailyCloseTime) ) and not( na(prevDailyClosePrice) ) and ( prevDailyCloseTime <= effectiveBarTime ) )
+
+        if ( isFirstTickOfBar or na(currentDay) )
+            // A. New Trading Day (18:00 ET Globex / First Bar of New Trading Day) or First Scoped Bar
+            if ( na(currentDay) or isNewTradingDay )
+                float priorDayClosePrice      = ( ( bar_index > 0 ) and not( na(close[1]) ) ) ? math.round_to_mintick(close[1]) : na
+                float priorOfficialSettlement = isPrevDailyConfirmed ? math.round_to_mintick(prevDailyClosePrice) : priorDayClosePrice
+                bool  previousDayClosedEarly  = false
+
+                if ( not( na(currentDay) ) )
+                    bool hasEnoughPriorBars = ( ( tradingDaysHolder.MapTradingDays.size() > 1 ) or ( currentDay.BarCount >= 2 ) )
+                    if ( holdSettlementAfterEarlyClose and hasEarlyCloseHolidayRule and hasEnoughPriorBars and ( bar_index > 0 ) and not( na(time_close[1]) ) )
+                        int previousCloseHourNewYork = hour(time_close[1], TIMEZONE_NEW_YORK)
+                        previousDayClosedEarly      := ( ( previousCloseHourNewYork >= 12 ) and ( previousCloseHourNewYork <= 14 ) )
+
+                    if ( previousDayClosedEarly and not( na(currentDay.PreviousSettlementPrice) ) )
+                        currentDay.IsHolidayCarryover      := true
+                        currentDay.SettlementTime          := currentDay.CloseTime
+                        currentDay.OfficialSettlementPrice := currentDay.PreviousSettlementPrice
+                    else if ( na(currentDay.SettlementTime) )
+                        // RTH-only / 4H charts where Regular -> Extended did not fire intraday before day rollover
+                        currentDay.SettlementTime          := currentDay.CloseTime
+                        currentDay.OfficialSettlementPrice := not( na(priorOfficialSettlement) ) ? priorOfficialSettlement : currentDay.ClosePrice
+                    else if ( not( preferIntradayCut ) and isPrevDailyConfirmed and ( prevDailyCloseTime >= currentDay.SettlementTime ) )
+                        currentDay.OfficialSettlementPrice := math.round_to_mintick(prevDailyClosePrice)
+
+                    currentDay.SettlementPrice := currentDay.OfficialSettlementPrice
+                    priorDayClosePrice         := currentDay.ClosePrice
+                    priorOfficialSettlement    := currentDay.OfficialSettlementPrice
+
+                currentDay := TradingDayInfo.new(
+                    TradingDayTimestamp     = currentTradingDayTimestamp,
+                    OpenTime                = time,
+                    OpenPrice               = math.round_to_mintick(open),
+                    PreviousSettlementPrice = priorOfficialSettlement,
+                    CloseTime               = nz(time_close, time),
+                    ClosePrice              = math.round_to_mintick(close),
+                    PreviousClosePrice      = priorDayClosePrice,
+                    BarCount                = 0,
+                    HighPrice               = high,
+                    LowPrice                = low
+                )
+                tradingDaysHolder.registerTradingDay(currentDay)
+
+            TradingDayInfo previousDayOnOpen = tradingDaysHolder.PreviousTradingDay
+
+            // B. NY Midnight Open (00:00 ET)
+            if ( na(currentDay.MidnightOpenPrice) )
+                int currentHourNewYork = hour(time, TIMEZONE_NEW_YORK)
+                if ( ( currentHourNewYork == 0 ) or ( not( isNewTradingDay ) and ( bar_index > 0 ) and ( hour(time[1], TIMEZONE_NEW_YORK) >= 18 ) and ( currentHourNewYork < 18 ) ) )
+                    currentDay.MidnightOpenTime  := time
+                    currentDay.MidnightOpenPrice := math.round_to_mintick(open)
+
+            // C. Regular Session (RTH) Open
+            if ( this.IsInRegularSession and na(currentDay.RegularOpenPrice) )
+                currentDay.RegularOpenTime  := time
+                currentDay.RegularOpenPrice := math.round_to_mintick(open)
+
+            // D. Transition from Regular (RTH) -> Extended (ETH): Daily Settlement
             if ( isSettlementRollover )
-                float previousPrice = na
-                if ( not( na(currentSettlement) ) )
-                    currentSettlement.EndTime   := time
-                    currentSettlement.Price     := currentSettlement.OfficialPrice
-                    previousPrice               := currentSettlement.OfficialPrice
-                    previousSettlementStartTime := currentSettlement.StartTime
+                if ( not( na(previousDayOnOpen) ) )
+                    previousDayOnOpen.SettlementPrice := previousDayOnOpen.OfficialSettlementPrice
 
                 float reconstructedPrice = na
                 if ( isBarInCurrentTradingDay and not( isCustomSettlementActive ) )
@@ -596,108 +706,82 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
                 if ( not( preferIntradayCut ) and isCurrentDailyConfirmed and ( dailyCloseTime >= time ) )
                     officialPrice := math.round_to_mintick(dailyClosePrice)
 
-                currentSettlement := Settlement.new(
-                    StartTime                = time,
-                    EndTime                  = time,
-                    BarCount                 = 0,
-                    Price                    = isCustomSettlementActive ? roundedCustomSettlement : officialPrice,
-                    OfficialPrice            = officialPrice,
-                    PreviousPrice            = previousPrice,
-                    StartedAtSettlementClose = true,
-                    RolledIntoNewTradingDay  = false,
-                    IsHolidayCarryover       = false,
-                    HighPrice                = high,
-                    LowPrice                 = low
-                )
-                settlementsHolder.registerSettlement(currentSettlement)
+                currentDay.RegularCloseTime        := time
+                currentDay.RegularClosePrice       := fallbackClosePrice
+                currentDay.SettlementTime          := time
+                currentDay.OfficialSettlementPrice := officialPrice
+                currentDay.SettlementPrice         := officialPrice
 
-            // B. New 1D Trading Day (18:00 ET Globex / RTH Open on Cash Instruments) or First Scoped Bar
-            else if ( na(currentSettlement) or isNewTradingDay )
-                if ( not( na(currentSettlement) ) and currentSettlement.StartedAtSettlementClose and not( currentSettlement.RolledIntoNewTradingDay ) )
-                    currentSettlement.RolledIntoNewTradingDay := true
-                else
-                    float previousPrice      = na
-                    bool  hasEnoughPriorBars = false
-                    if ( not( na(currentSettlement) ) )
-                        hasEnoughPriorBars          := ( ( settlementsHolder.MapSettlements.size() > 1 ) or ( currentSettlement.BarCount >= 2 ) )
-                        currentSettlement.EndTime   := time
-                        currentSettlement.Price     := currentSettlement.OfficialPrice
-                        previousPrice               := currentSettlement.OfficialPrice
-                        previousSettlementStartTime := currentSettlement.StartTime
+            currentDay.BarCount += 1
 
-                    bool previousSessionClosedEarly = false
-                    if ( holdSettlementAfterEarlyClose and hasEarlyCloseHolidayRule and hasEnoughPriorBars and ( bar_index > 0 ) and not( na(time_close[1]) ) )
-                        int previousCloseHourNewYork = hour(time_close[1], TIMEZONE_NEW_YORK)
-                        previousSessionClosedEarly  := ( ( previousCloseHourNewYork >= 12 ) and ( previousCloseHourNewYork <= 14 ) )
+        TradingDayInfo previousDay = tradingDaysHolder.PreviousTradingDay
 
-                    float fallbackClosePrice = ( ( bar_index > 0 ) and not( na(close[1]) ) ) ? math.round_to_mintick(close[1]) : math.round_to_mintick(close)
-                    float officialPrice      = fallbackClosePrice
-                    if ( previousSessionClosedEarly and not( na(previousPrice) ) )
-                        officialPrice := previousPrice
-                    else if ( isPrevDailyConfirmed and ( prevDailyCloseTime > previousSettlementStartTime ) )
-                        officialPrice := math.round_to_mintick(prevDailyClosePrice)
-                    else if ( not( na(previousPrice) ) )
-                        officialPrice := previousPrice
+        // E. Live RTH Close, Confirmed Official 1D Settlement & Custom Override
+        if ( this.IsInRegularSession )
+            currentDay.RegularCloseTime  := nz(time_close, time)
+            currentDay.RegularClosePrice := math.round_to_mintick(close)
 
-                    currentSettlement := Settlement.new(
-                        StartTime                = time,
-                        EndTime                  = time,
-                        BarCount                 = 0,
-                        Price                    = isCustomSettlementActive ? roundedCustomSettlement : officialPrice,
-                        OfficialPrice            = officialPrice,
-                        PreviousPrice            = previousPrice,
-                        StartedAtSettlementClose = false,
-                        RolledIntoNewTradingDay  = true,
-                        IsHolidayCarryover       = previousSessionClosedEarly,
-                        HighPrice                = high,
-                        LowPrice                 = low
-                    )
-                    settlementsHolder.registerSettlement(currentSettlement)
-
-            // C. Stamp Official 1D Settlement onto Current Settlement Once Confirmed & Update Excursion
-            if ( not( currentSettlement.IsHolidayCarryover ) and not( preferIntradayCut and currentSettlement.StartedAtSettlementClose and isBarInCurrentTradingDay ) )
-                if ( currentSettlement.StartedAtSettlementClose )
-                    if ( currentSettlement.RolledIntoNewTradingDay )
-                        if ( isPrevDailyConfirmed and ( prevDailyCloseTime >= currentSettlement.StartTime ) )
-                            currentSettlement.OfficialPrice := math.round_to_mintick(prevDailyClosePrice)
-                    else
-                        if ( isCurrentDailyConfirmed and ( dailyCloseTime >= currentSettlement.StartTime ) )
-                            currentSettlement.OfficialPrice := math.round_to_mintick(dailyClosePrice)
-                else if ( isPrevDailyConfirmed and ( prevDailyCloseTime > previousSettlementStartTime ) )
-                    currentSettlement.OfficialPrice := math.round_to_mintick(prevDailyClosePrice)
-
-            currentSettlement.Price     := isCustomSettlementActive ? roundedCustomSettlement : currentSettlement.OfficialPrice
-            currentSettlement.BarCount  += 1
-            currentSettlement.EndTime   := time
-            currentSettlement.HighPrice := na(currentSettlement.HighPrice) ? high : math.max(currentSettlement.HighPrice, high)
-            currentSettlement.LowPrice  := na(currentSettlement.LowPrice)  ? low  : math.min(currentSettlement.LowPrice,  low)
-
-    else if ( isInLookbackWindow and not( timeframe.isintraday ) )
-        SettlementsHolder settlementsHolder            = this.Settlements
-        float             higherTimeFrameOfficialPrice = ( ( bar_index > 0 ) and not( na(close[1]) ) ) ? math.round_to_mintick(close[1]) : math.round_to_mintick(close)
-        float             higherTimeFrameActivePrice   = isCustomSettlementActive ? roundedCustomSettlement : higherTimeFrameOfficialPrice
-        if ( na(settlementsHolder.CurrentSettlement) )
-            Settlement initialSettlement = Settlement.new(
-                StartTime                = time,
-                EndTime                  = time,
-                BarCount                 = 1,
-                Price                    = higherTimeFrameActivePrice,
-                OfficialPrice            = higherTimeFrameOfficialPrice,
-                PreviousPrice            = na,
-                StartedAtSettlementClose = false,
-                RolledIntoNewTradingDay  = true,
-                IsHolidayCarryover       = false,
-                HighPrice                = high,
-                LowPrice                 = low
-            )
-            settlementsHolder.registerSettlement(initialSettlement)
+        if ( not( na(currentDay.SettlementTime) ) )
+            if ( not( currentDay.IsHolidayCarryover ) and not( preferIntradayCut and isBarInCurrentTradingDay ) and isCurrentDailyConfirmed and ( dailyCloseTime >= currentDay.SettlementTime ) )
+                currentDay.OfficialSettlementPrice := math.round_to_mintick(dailyClosePrice)
+            currentDay.SettlementPrice := isCustomSettlementActive ? roundedCustomSettlement : currentDay.OfficialSettlementPrice
+        else if ( not( na(previousDay) ) )
+            if ( not( previousDay.IsHolidayCarryover ) and not( preferIntradayCut ) and not( na(previousDay.SettlementTime) ) and isPrevDailyConfirmed and ( prevDailyCloseTime >= previousDay.SettlementTime ) )
+                previousDay.OfficialSettlementPrice := math.round_to_mintick(prevDailyClosePrice)
+                currentDay.PreviousSettlementPrice  := previousDay.OfficialSettlementPrice
+            previousDay.SettlementPrice := isCustomSettlementActive ? roundedCustomSettlement : previousDay.OfficialSettlementPrice
         else
-            settlementsHolder.CurrentSettlement.StartTime     := time
-            settlementsHolder.CurrentSettlement.EndTime       := time
-            settlementsHolder.CurrentSettlement.BarCount      += 1
-            settlementsHolder.CurrentSettlement.OfficialPrice := higherTimeFrameOfficialPrice
-            settlementsHolder.CurrentSettlement.Price         := higherTimeFrameActivePrice
-            settlementsHolder.CurrentSettlement.HighPrice     := high
-            settlementsHolder.CurrentSettlement.LowPrice      := low
+            if ( isPrevDailyConfirmed )
+                currentDay.PreviousSettlementPrice := isCustomSettlementActive ? roundedCustomSettlement : math.round_to_mintick(prevDailyClosePrice)
+            else if ( isCustomSettlementActive )
+                currentDay.PreviousSettlementPrice := roundedCustomSettlement
+
+        // F. Update Current Trading Day Live Close & Excursion
+        currentDay.CloseTime  := nz(time_close, time)
+        currentDay.ClosePrice := math.round_to_mintick(close)
+        currentDay.HighPrice  := na(currentDay.HighPrice) ? high : math.max(currentDay.HighPrice, high)
+        currentDay.LowPrice   := na(currentDay.LowPrice)  ? low  : math.min(currentDay.LowPrice,  low)
+
+    else if ( isEnabled and not( timeframe.isintraday ) )
+        TradingDaysHolder tradingDaysHolder          = this.TradingDays
+        TradingDayInfo    currentHigherTimeFrameDay  = tradingDaysHolder.CurrentTradingDay
+        float             priorClosePrice            = ( ( bar_index > 0 ) and not( na(close[1]) ) ) ? math.round_to_mintick(close[1]) : math.round_to_mintick(close)
+        float             activeHigherTimeFramePrice = isCustomSettlementActive ? roundedCustomSettlement : priorClosePrice
+
+        if ( na(currentHigherTimeFrameDay) or ( isFirstTickOfBar and isNewTradingDay ) )
+            if ( not( na(currentHigherTimeFrameDay) ) )
+                currentHigherTimeFrameDay.SettlementPrice := currentHigherTimeFrameDay.OfficialSettlementPrice
+
+            currentHigherTimeFrameDay := TradingDayInfo.new(
+                TradingDayTimestamp     = currentTradingDayTimestamp,
+                OpenTime                = time,
+                OpenPrice               = math.round_to_mintick(open),
+                RegularOpenTime         = time,
+                RegularOpenPrice        = math.round_to_mintick(open),
+                RegularCloseTime        = nz(time_close, time),
+                RegularClosePrice       = math.round_to_mintick(close),
+                SettlementTime          = time,
+                SettlementPrice         = activeHigherTimeFramePrice,
+                OfficialSettlementPrice = priorClosePrice,
+                PreviousSettlementPrice = priorClosePrice,
+                CloseTime               = nz(time_close, time),
+                ClosePrice              = math.round_to_mintick(close),
+                PreviousClosePrice      = priorClosePrice,
+                BarCount                = 1,
+                HighPrice               = high,
+                LowPrice                = low
+            )
+            tradingDaysHolder.registerTradingDay(currentHigherTimeFrameDay)
+        else if ( not( na(currentHigherTimeFrameDay) ) )
+            if ( isFirstTickOfBar )
+                currentHigherTimeFrameDay.BarCount += 1
+            currentHigherTimeFrameDay.CloseTime               := nz(time_close, time)
+            currentHigherTimeFrameDay.ClosePrice              := math.round_to_mintick(close)
+            currentHigherTimeFrameDay.RegularCloseTime        := nz(time_close, time)
+            currentHigherTimeFrameDay.RegularClosePrice       := math.round_to_mintick(close)
+            currentHigherTimeFrameDay.OfficialSettlementPrice := priorClosePrice
+            currentHigherTimeFrameDay.SettlementPrice         := activeHigherTimeFramePrice
+            currentHigherTimeFrameDay.HighPrice               := math.max(currentHigherTimeFrameDay.HighPrice, high)
+            currentHigherTimeFrameDay.LowPrice                := math.min(currentHigherTimeFrameDay.LowPrice,  low)
 
     true
