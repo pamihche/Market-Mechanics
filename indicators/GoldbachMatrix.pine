@@ -224,12 +224,12 @@ varip bool IsInLookbackWindow         = false
 if ( inEnableIndicator and not( IsInLookbackWindow ) and barstate.isnew )
     IsInLookbackWindow := HelperLib.isBarInLookBackWindow("D", CalendarLookbackDays)
 
-if ( inEnableIndicator and IsInLookbackWindow )
-    Asset.update(
-        hasCustomSettlement           = inUseCustomSettlement,
-        customSettlementPrice         = inCustomSettlementPrice,
-        holdSettlementAfterEarlyClose = inHoldEarlyClose
-    )
+Asset.update(
+    isEnabled                     = ( inEnableIndicator and IsInLookbackWindow ),
+    hasCustomSettlement           = inUseCustomSettlement,
+    customSettlementPrice         = inCustomSettlementPrice,
+    holdSettlementAfterEarlyClose = inHoldEarlyClose
+)
 
 if ( barstate.islast )
     if ( not( inEnableIndicator ) )
