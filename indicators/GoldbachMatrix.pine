@@ -32,12 +32,12 @@ const string TT_CUSTOM   = "Overrides the active settlement price with a manual 
 bool inEnableIndicator = input.bool(true, "Enable Goldbach Matrix", tooltip = TT_ENABLE)
 
 // 1. Dynamic Reference Anchors
-int                  inMaxTradingDays   = input.int(5,                               "Trading Days History", minval = 1, maxval = 20, tooltip = TT_MAX_DAYS, group = GRP_ANCHORS, active = inEnableIndicator)
-AssetLib.PriceAnchor inActiveAnchor     = input.enum(AssetLib.PriceAnchor.Settlement, "Active Dynamic Anchor",                        tooltip = TT_ACTIVE,   group = GRP_ANCHORS, active = inEnableIndicator)
-int                  inRightOffsetBars  = input.int(3,                               "Right Label Offset (Bars)", minval = 0, maxval = 30, tooltip = TT_OFFSET, group = GRP_ANCHORS, active = inEnableIndicator)
-bool                 inShowAnchorLabels = input.bool(true,                            "Show Anchor Labels",                                                  group = GRP_ANCHORS, active = inEnableIndicator)
+int                  inMaxTradingDays   = input.int(5,                                          "Trading Days History", minval = 1, maxval = 20, tooltip = TT_MAX_DAYS, group = GRP_ANCHORS, active = inEnableIndicator)
+AssetLib.PriceAnchor inActiveAnchor     = input.enum(AssetLib.PriceAnchor.PreviousDaySettlement, "Active Dynamic Anchor",                        tooltip = TT_ACTIVE,   group = GRP_ANCHORS, active = inEnableIndicator)
+int                  inRightOffsetBars  = input.int(3,                                          "Right Label Offset (Bars)", minval = 0, maxval = 30, tooltip = TT_OFFSET, group = GRP_ANCHORS, active = inEnableIndicator)
+bool                 inShowAnchorLabels = input.bool(true,                                      "Show Anchor Labels",                                                  group = GRP_ANCHORS, active = inEnableIndicator)
 
-bool  inShowSettlement   = input.bool(true,       "Settlement",               inline = "anchSettle", group = GRP_ANCHORS, active = inEnableIndicator)
+bool  inShowSettlement   = input.bool(true,       "Previous Day Settlement",  inline = "anchSettle", group = GRP_ANCHORS, active = inEnableIndicator)
 color inSettlementColor  = input.color(#F59E0BFF, "",                         inline = "anchSettle", group = GRP_ANCHORS, active = ( inEnableIndicator and inShowSettlement ))
 
 bool  inShowDayOpen      = input.bool(true,       "Day Open (18:00 ET)",      inline = "anchDayOp",  group = GRP_ANCHORS, active = inEnableIndicator)
@@ -45,9 +45,6 @@ color inDayOpenColor     = input.color(#3B82F6FF, "",                         in
 
 bool  inShowPrevDayClose  = input.bool(false,      "Previous Day Close",       inline = "anchPrevCl", group = GRP_ANCHORS, active = inEnableIndicator)
 color inPrevDayCloseColor = input.color(#94A3B8FF, "",                         inline = "anchPrevCl", group = GRP_ANCHORS, active = ( inEnableIndicator and inShowPrevDayClose ))
-
-bool  inShowMidnightOpen  = input.bool(true,       "Midnight Open (00:00 ET)", inline = "anchMidOp",  group = GRP_ANCHORS, active = inEnableIndicator)
-color inMidnightOpenColor = input.color(#A855F7FF, "",                         inline = "anchMidOp",  group = GRP_ANCHORS, active = ( inEnableIndicator and inShowMidnightOpen ))
 
 bool  inShowRegularOpen  = input.bool(true,       "Regular Open (RTH)",       inline = "anchRthOp",  group = GRP_ANCHORS, active = inEnableIndicator)
 color inRegularOpenColor = input.color(#10B981FF, "",                         inline = "anchRthOp",  group = GRP_ANCHORS, active = ( inEnableIndicator and inShowRegularOpen ))
@@ -92,7 +89,6 @@ type TradingDayDrawings
     AnchorSegmentDrawings SettlementSegment       = na
     AnchorSegmentDrawings DayOpenSegment          = na
     AnchorSegmentDrawings PreviousDayCloseSegment = na
-    AnchorSegmentDrawings MidnightOpenSegment     = na
     AnchorSegmentDrawings RegularOpenSegment      = na
     AnchorSegmentDrawings RegularCloseSegment     = na
 
@@ -168,7 +164,6 @@ method deleteAll(TradingDayDrawings this) =>
     this.SettlementSegment.clearSegment()
     this.DayOpenSegment.clearSegment()
     this.PreviousDayCloseSegment.clearSegment()
-    this.MidnightOpenSegment.clearSegment()
     this.RegularOpenSegment.clearSegment()
     this.RegularCloseSegment.clearSegment()
     true
@@ -191,7 +186,6 @@ createTradingDayDrawings() =>
         SettlementSegment       = AnchorSegmentDrawings.new(),
         DayOpenSegment          = AnchorSegmentDrawings.new(),
         PreviousDayCloseSegment = AnchorSegmentDrawings.new(),
-        MidnightOpenSegment     = AnchorSegmentDrawings.new(),
         RegularOpenSegment      = AnchorSegmentDrawings.new(),
         RegularCloseSegment     = AnchorSegmentDrawings.new()
     )
@@ -306,10 +300,9 @@ if ( barstate.islast )
 
         TradingDayDrawings previousRenderedDrawings = na
 
-        bool isSettlementPrimary   = ( inActiveAnchor == AssetLib.PriceAnchor.Settlement )
+        bool isSettlementPrimary   = ( inActiveAnchor == AssetLib.PriceAnchor.PreviousDaySettlement )
         bool isDayOpenPrimary      = ( inActiveAnchor == AssetLib.PriceAnchor.DayOpen )
         bool isPrevClosePrimary    = ( inActiveAnchor == AssetLib.PriceAnchor.PreviousDayClose )
-        bool isMidnightPrimary     = ( inActiveAnchor == AssetLib.PriceAnchor.MidnightOpen )
         bool isRegularOpenPrimary  = ( inActiveAnchor == AssetLib.PriceAnchor.RegularOpen )
         bool isRegularClosePrimary = ( inActiveAnchor == AssetLib.PriceAnchor.RegularClose )
         bool isWeekOpenPrimary     = ( inActiveAnchor == AssetLib.PriceAnchor.WeekOpen )
@@ -320,13 +313,12 @@ if ( barstate.islast )
             bool               shouldShow  = ( dayIterationIdx >= firstRenderedIdx )
 
             if ( not( shouldShow ) )
-                // Keep prior day's continuous anchors ready to bridge into the first visible day until today's corresponding anchor locks in
+                // Keep prior day's RTH anchors ready to bridge into the first visible day until today's RTH Open / RTH Close lock in
                 bool isImmediatePriorDay = ( dayIterationIdx == ( firstRenderedIdx - 1 ) )
                 if ( isImmediatePriorDay )
+                    dayDrawings.SettlementSegment.clearSegment()
                     dayDrawings.DayOpenSegment.clearSegment()
                     dayDrawings.PreviousDayCloseSegment.clearSegment()
-                    dayDrawings.SettlementSegment.renderSegment(inShowSettlement, dayInfo.SettlementTime, chartRightTime, dayInfo.SettlementPrice, inSettlementColor, isSettlementPrimary ? line.style_solid : line.style_dashed, isSettlementPrimary ? 2 : 1, inShowAnchorLabels, dayInfo.IsHolidayCarryover ? "SETTLE (HOL)" : "SETTLE", minSafeTimestamp)
-                    dayDrawings.MidnightOpenSegment.renderSegment(inShowMidnightOpen, dayInfo.MidnightOpenTime, chartRightTime, dayInfo.MidnightOpenPrice, inMidnightOpenColor, isMidnightPrimary ? line.style_solid : line.style_dashed, isMidnightPrimary ? 2 : 1, inShowAnchorLabels, "00:00 OPEN", minSafeTimestamp)
                     dayDrawings.RegularOpenSegment.renderSegment(inShowRegularOpen, dayInfo.RegularOpenTime, chartRightTime, dayInfo.RegularOpenPrice, inRegularOpenColor, isRegularOpenPrimary ? line.style_solid : line.style_dashed, isRegularOpenPrimary ? 2 : 1, inShowAnchorLabels, "RTH OPEN", minSafeTimestamp)
                     dayDrawings.RegularCloseSegment.renderSegment(inShowRegularClose, dayInfo.RegularCloseTime, chartRightTime, dayInfo.RegularClosePrice, inRegularCloseColor, isRegularClosePrimary ? line.style_solid : line.style_dotted, isRegularClosePrimary ? 2 : 1, inShowAnchorLabels, "RTH CLOSE", minSafeTimestamp)
                     previousRenderedDrawings := dayDrawings
@@ -336,24 +328,20 @@ if ( barstate.islast )
                 // Terminate prior day's continuous anchor segments cleanly at today's corresponding anchor timestamp
                 if ( not( na(previousRenderedDrawings) ) )
                     if ( not( na(dayInfo.OpenTime) ) )
+                        previousRenderedDrawings.SettlementSegment.terminateSegmentAt(dayInfo.OpenTime)
                         previousRenderedDrawings.DayOpenSegment.terminateSegmentAt(dayInfo.OpenTime)
                     if ( not( na(dayInfo.PreviousCloseTime) ) )
                         previousRenderedDrawings.PreviousDayCloseSegment.terminateSegmentAt(dayInfo.PreviousCloseTime)
                     else if ( not( na(dayInfo.OpenTime) ) )
                         previousRenderedDrawings.PreviousDayCloseSegment.terminateSegmentAt(dayInfo.OpenTime)
-                    if ( not( na(dayInfo.MidnightOpenTime) ) )
-                        previousRenderedDrawings.MidnightOpenSegment.terminateSegmentAt(dayInfo.MidnightOpenTime)
                     if ( not( na(dayInfo.RegularOpenTime) ) )
                         previousRenderedDrawings.RegularOpenSegment.terminateSegmentAt(dayInfo.RegularOpenTime)
                     if ( not( na(dayInfo.RegularCloseTime) ) )
                         previousRenderedDrawings.RegularCloseSegment.terminateSegmentAt(dayInfo.RegularCloseTime)
-                    if ( not( na(dayInfo.SettlementTime) ) )
-                        previousRenderedDrawings.SettlementSegment.terminateSegmentAt(dayInfo.SettlementTime)
 
-                dayDrawings.SettlementSegment.renderSegment(inShowSettlement, dayInfo.SettlementTime, chartRightTime, dayInfo.SettlementPrice, inSettlementColor, isSettlementPrimary ? line.style_solid : line.style_dashed, isSettlementPrimary ? 2 : 1, inShowAnchorLabels, dayInfo.IsHolidayCarryover ? "SETTLE (HOL)" : "SETTLE", minSafeTimestamp)
+                dayDrawings.SettlementSegment.renderSegment(inShowSettlement, dayInfo.OpenTime, chartRightTime, dayInfo.PreviousSettlementPrice, inSettlementColor, isSettlementPrimary ? line.style_solid : line.style_dashed, isSettlementPrimary ? 2 : 1, inShowAnchorLabels, "PREV SETTLE", minSafeTimestamp)
                 dayDrawings.DayOpenSegment.renderSegment(inShowDayOpen, dayInfo.OpenTime, chartRightTime, dayInfo.OpenPrice, inDayOpenColor, isDayOpenPrimary ? line.style_solid : line.style_dotted, isDayOpenPrimary ? 2 : 1, inShowAnchorLabels, "18:00 OPEN", minSafeTimestamp)
                 dayDrawings.PreviousDayCloseSegment.renderSegment(inShowPrevDayClose, dayInfo.PreviousCloseTime, chartRightTime, dayInfo.PreviousClosePrice, inPrevDayCloseColor, isPrevClosePrimary ? line.style_solid : line.style_dotted, isPrevClosePrimary ? 2 : 1, inShowAnchorLabels, "PREV CLOSE", minSafeTimestamp)
-                dayDrawings.MidnightOpenSegment.renderSegment(inShowMidnightOpen, dayInfo.MidnightOpenTime, chartRightTime, dayInfo.MidnightOpenPrice, inMidnightOpenColor, isMidnightPrimary ? line.style_solid : line.style_dashed, isMidnightPrimary ? 2 : 1, inShowAnchorLabels, "00:00 OPEN", minSafeTimestamp)
                 dayDrawings.RegularOpenSegment.renderSegment(inShowRegularOpen, dayInfo.RegularOpenTime, chartRightTime, dayInfo.RegularOpenPrice, inRegularOpenColor, isRegularOpenPrimary ? line.style_solid : line.style_dashed, isRegularOpenPrimary ? 2 : 1, inShowAnchorLabels, "RTH OPEN", minSafeTimestamp)
                 dayDrawings.RegularCloseSegment.renderSegment(inShowRegularClose, dayInfo.RegularCloseTime, chartRightTime, dayInfo.RegularClosePrice, inRegularCloseColor, isRegularClosePrimary ? line.style_solid : line.style_dotted, isRegularClosePrimary ? 2 : 1, inShowAnchorLabels, "RTH CLOSE", minSafeTimestamp)
 
@@ -487,19 +475,17 @@ if ( inEnableIndicator and barstate.islast )
         log.info("========== [STORED TRADING DAYS ({0})] ==========", str.tostring(Asset.TradingDaysHolderInfo.MapTradingDaysInfo.size()))
         int loggedDayNumber = 1
         for [dayKey, dayInfo] in Asset.TradingDaysHolderInfo.MapTradingDaysInfo
-            log.info("   #{0} [{1}] Bars={2}{3} | DayOpen={4} | PrevClose={5} | Midnight={6} | RthOpen={7} | RthClose={8} | Settle={9} (Official={10}, PrevSettle={11}) | High={12} | Low={13} | Close={14}",
+            log.info("   #{0} [{1}] Bars={2}{3} | DayOpen={4} | PrevClose={5} | RthOpen={6} | RthClose={7} | PrevSettle={8} | DaySettle={9} | High={10} | Low={11} | Close={12}",
                 str.tostring(loggedDayNumber),
                 formatTradingDayDate(dayKey),
                 str.tostring(dayInfo.BarCount),
                 dayInfo.IsHolidayCarryover ? " [HOLIDAY-HOLD]" : "",
                 formatPriceWithTime(dayInfo.OpenPrice,          dayInfo.OpenTime),
                 formatPriceWithTime(dayInfo.PreviousClosePrice, dayInfo.PreviousCloseTime),
-                formatPriceWithTime(dayInfo.MidnightOpenPrice,  dayInfo.MidnightOpenTime),
                 formatPriceWithTime(dayInfo.RegularOpenPrice,   dayInfo.RegularOpenTime),
                 formatPriceWithTime(dayInfo.RegularClosePrice,  dayInfo.RegularCloseTime),
-                formatPriceWithTime(dayInfo.SettlementPrice,    dayInfo.SettlementTime),
-                formatPriceValue(dayInfo.OfficialSettlementPrice),
                 formatPriceValue(dayInfo.PreviousSettlementPrice),
+                formatPriceWithTime(dayInfo.OfficialSettlementPrice, dayInfo.SettlementTime),
                 formatPriceWithTime(dayInfo.HighPrice,          dayInfo.HighTime),
                 formatPriceWithTime(dayInfo.LowPrice,           dayInfo.LowTime),
                 formatPriceWithTime(dayInfo.ClosePrice,         dayInfo.CloseTime)
