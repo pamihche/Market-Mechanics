@@ -422,11 +422,10 @@ if ( inEnableIndicator and barstate.islast )
         AssetLib.TradingWeekInfo currWeek = Asset.CurrentTradingWeekInfo
         log.info("========== [TRADING WEEK INFO] ==========")
         if ( not( na(prevWeek) ) )
-            log.info("   PREV WEEK [{0} | {1}-W{2}] Days={3} | Open={4} | High={5} | Low={6} | Close={7} | PrevClose={8} | Range={9} | EQ={10}",
+            log.info("   PREV WEEK [{0} | {1}-W{2}] Open={3} | High={4} | Low={5} | Close={6} | PrevClose={7} | Range={8} | EQ={9}",
                 formatTradingDayDate(prevWeek.TradingWeekTimestamp),
                 str.tostring(prevWeek.Year),
                 str.tostring(prevWeek.WeekOfYear),
-                str.tostring(prevWeek.TradingDayCount),
                 formatPriceWithTime(prevWeek.OpenPrice,          prevWeek.OpenTime),
                 formatPriceWithTime(prevWeek.HighPrice,          prevWeek.HighTime),
                 formatPriceWithTime(prevWeek.LowPrice,           prevWeek.LowTime),
@@ -439,11 +438,10 @@ if ( inEnableIndicator and barstate.islast )
             log.info("   PREV WEEK: na")
 
         if ( not( na(currWeek) ) )
-            log.info("   CURR WEEK [{0} | {1}-W{2}] Days={3} | Open={4} | High={5} | Low={6} | Close={7} | PrevClose={8} | Range={9} | EQ={10}",
+            log.info("   CURR WEEK [{0} | {1}-W{2}] Open={3} | High={4} | Low={5} | Close={6} | PrevClose={7} | Range={8} | EQ={9}",
                 formatTradingDayDate(currWeek.TradingWeekTimestamp),
                 str.tostring(currWeek.Year),
                 str.tostring(currWeek.WeekOfYear),
-                str.tostring(currWeek.TradingDayCount),
                 formatPriceWithTime(currWeek.OpenPrice,          currWeek.OpenTime),
                 formatPriceWithTime(currWeek.HighPrice,          currWeek.HighTime),
                 formatPriceWithTime(currWeek.LowPrice,           currWeek.LowTime),
@@ -459,9 +457,8 @@ if ( inEnableIndicator and barstate.islast )
         AssetLib.TradingMonthInfo currMonth = Asset.CurrentTradingMonthInfo
         log.info("========== [TRADING MONTH INFO] ==========")
         if ( not( na(prevMonth) ) )
-            log.info("   PREV MONTH [{0}] Days={1} | Open={2} | High={3} | Low={4} | Close={5} | PrevClose={6} | Range={7} | EQ={8}",
+            log.info("   PREV MONTH [{0}] Open={1} | High={2} | Low={3} | Close={4} | PrevClose={5} | Range={6} | EQ={7}",
                 formatTradingMonthDate(prevMonth.TradingMonthTimestamp),
-                str.tostring(prevMonth.TradingDayCount),
                 formatPriceWithTime(prevMonth.OpenPrice,          prevMonth.OpenTime),
                 formatPriceWithTime(prevMonth.HighPrice,          prevMonth.HighTime),
                 formatPriceWithTime(prevMonth.LowPrice,           prevMonth.LowTime),
@@ -474,9 +471,8 @@ if ( inEnableIndicator and barstate.islast )
             log.info("   PREV MONTH: na")
 
         if ( not( na(currMonth) ) )
-            log.info("   CURR MONTH [{0}] Days={1} | Open={2} | High={3} | Low={4} | Close={5} | PrevClose={6} | Range={7} | EQ={8}",
+            log.info("   CURR MONTH [{0}] Open={1} | High={2} | Low={3} | Close={4} | PrevClose={5} | Range={6} | EQ={7}",
                 formatTradingMonthDate(currMonth.TradingMonthTimestamp),
-                str.tostring(currMonth.TradingDayCount),
                 formatPriceWithTime(currMonth.OpenPrice,          currMonth.OpenTime),
                 formatPriceWithTime(currMonth.HighPrice,          currMonth.HighTime),
                 formatPriceWithTime(currMonth.LowPrice,           currMonth.LowTime),
