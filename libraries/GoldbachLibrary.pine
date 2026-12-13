@@ -63,21 +63,40 @@ export enum AlgoFilterMode
     Algo2   = 'Algo 2 (Trending)'
 
 
+export enum TrifectaLayer
+    Liquidity = 'Liquidity Layer'
+    Flow      = 'Flow Layer'
+    Rebalance = 'Rebalance Layer'
+    External  = 'External'
+
+
 export enum LevelCategory
-    RangeBoundary          = 'Range Boundary'
-    Equilibrium            = 'Equilibrium'
-    CoreGoldbach           = 'Core Goldbach'
-    NonGoldbach            = 'Non-Goldbach'
-    ExternalRangeDelimiter = 'External Range Delimiter'
-    ConsequentEncroachment = 'Consequent Encroachment'
-    InverseGoldbach        = 'Inverse Goldbach'
-    StandardDeviationPo3   = 'Standard Deviation PO3'
+    RangeBoundary              = 'Range Boundary'
+    LiquidityRejection         = 'Liquidity Rejection'
+    LiquidityLevel             = 'Liquidity'
+    LastLineOfDefence          = 'Last Line of Defence'
+    GoldbachInversionPoint     = 'Goldbach Inversion Point'
+    MarketSweetSpot            = 'Market Sweet Spot'
+    FlowNonGoldbach            = 'Flow Non-Goldbach'
+    InternalRejectionLiquidity = 'Internal Rejection Liquidity'
+    InternalRebalanceLiquidity = 'Internal Rebalance Liquidity'
+    Equilibrium                = 'Equilibrium'
+    ExternalRangeDelimiter     = 'External Range Delimiter'
+    ConsequentEncroachment     = 'Consequent Encroachment'
+    InverseGoldbach            = 'Inverse Goldbach'
+    StandardDeviationPo3       = 'Standard Deviation PO3'
 
 
 export enum LineStyleType
-    Solid  = 'Solid'
-    Dashed = 'Dashed'
-    Dotted = 'Dotted'
+    Solid  = 'solid'
+    Dashed = 'dash'
+    Dotted = 'dot'
+
+
+export enum LabelFormatMode
+    Numeric  = 'Numeric ([03])'
+    Trifecta = 'Trifecta ([03 REJ])'
+    Classic  = 'Classic (3% RB)'
 
 
 export method toLineStyle(LineStyleType this) =>
@@ -89,15 +108,21 @@ export method toLineStyle(LineStyleType this) =>
 
 export method toCategoryId(LevelCategory this) =>
     switch this
-        LevelCategory.RangeBoundary          => 0
-        LevelCategory.Equilibrium            => 1
-        LevelCategory.CoreGoldbach           => 2
-        LevelCategory.NonGoldbach            => 3
-        LevelCategory.ExternalRangeDelimiter => 4
-        LevelCategory.ConsequentEncroachment => 5
-        LevelCategory.InverseGoldbach        => 6
-        LevelCategory.StandardDeviationPo3   => 7
-        =>                                      -1
+        LevelCategory.RangeBoundary              => 0
+        LevelCategory.LiquidityRejection         => 1
+        LevelCategory.LiquidityLevel             => 2
+        LevelCategory.LastLineOfDefence          => 3
+        LevelCategory.GoldbachInversionPoint     => 4
+        LevelCategory.MarketSweetSpot            => 5
+        LevelCategory.FlowNonGoldbach            => 6
+        LevelCategory.InternalRejectionLiquidity => 7
+        LevelCategory.InternalRebalanceLiquidity => 8
+        LevelCategory.Equilibrium                => 9
+        LevelCategory.ExternalRangeDelimiter     => 10
+        LevelCategory.ConsequentEncroachment     => 11
+        LevelCategory.InverseGoldbach            => 12
+        LevelCategory.StandardDeviationPo3       => 13
+        =>                                          -1
 
 
 //====================================================================
@@ -122,7 +147,8 @@ export type Level
     float         Ratio     = 0.0
     float         Price     = na
     string        Tag       = ""
-    LevelCategory Category  = LevelCategory.CoreGoldbach
+    LevelCategory Category  = LevelCategory.LiquidityLevel
+    TrifectaLayer Layer     = TrifectaLayer.Liquidity
     bool          ShowLabel = true
 
 
@@ -155,44 +181,64 @@ export type Settings
     int                  MaxPartitions                    = 2
     bool                 ShowHistoricalInnerLevels        = false
 
-    AlgoFilterMode       AlgoMode                         = AlgoFilterMode.AllCore
+    // Range Boundaries (0% / 100%)
     bool                 ShowRangeBoundaries              = true
-    bool                 ShowEquilibrium                  = true
-    bool                 ShowCoreLevels                   = true
-    bool                 ShowNonGoldbachLevels            = true
-    bool                 ShowErdLevels                    = true
-    bool                 ShowConsequentEncroachmentLevels = false
-    bool                 ShowInverseLevels                = false
-    bool                 ShowStandardDeviationLevels      = false
-    bool                 ShowOrderBlockZones              = true
-
-    color                BoundaryColor                    = #2962FFFF
+    bool                 ShowHigherPo3Confluence          = true
+    color                BoundaryColor                    = #64748BFF
     LineStyleType        BoundaryLineStyle                = LineStyleType.Solid
     int                  BoundaryLineWidth                = 2
 
-    color                EquilibriumColor                 = #F23645FF
-    LineStyleType        EquilibriumLineStyle             = LineStyleType.Solid
-    int                  EquilibriumLineWidth             = 2
+    // 1. Liquidity Layer [Green] (3/97 Rejection, 11/89 Liquidity, 7/93 LLOD, Box, 17/83 GIP)
+    bool                 ShowLiquidityRejection           = true
+    bool                 ShowLiquidityLevel               = true
+    bool                 ShowLiquidityLlod                = true
+    bool                 ShowLiquidityBox                 = true
+    bool                 LiquidityBoxWide                 = false
+    color                LiquidityColor                   = #388E3CFF
+    int                  LiquidityLineWidth               = 1
 
-    color                CoreLevelColor                   = #475569FF
-    LineStyleType        CoreLevelLineStyle               = LineStyleType.Solid
-    int                  CoreLevelLineWidth               = 1
+    bool                 ShowGip                          = true
+    color                GipColor                         = #F59E0BFF
+    int                  GipLineWidth                     = 1
+    LineStyleType        GipLineStyle                     = LineStyleType.Dotted
 
-    color                NonGoldbachColor                 = #089981FF
-    LineStyleType        NonGoldbachLineStyle             = LineStyleType.Dashed
-    int                  NonGoldbachLineWidth             = 1
+    // 2. Flow Layer [Blue] (29/71 Market Sweet Spot, 23/35 & 65/77 Non GB, Box)
+    bool                 ShowMarketSweetSpot              = true
+    int                  MarketSweetSpotLineWidth         = 1
+    LineStyleType        MarketSweetSpotLineStyle         = LineStyleType.Dotted
 
+    bool                 ShowFlowNonGoldbach              = true
+    bool                 ShowFlowBox                      = true
+    bool                 FlowBoxSmall                     = false
+    color                FlowColor                        = #3B82F6FF
+    int                  FlowLineWidth                    = 1
+
+    // 3. Rebalance Layer [Red] (47/53 Internal Rebalance, 41/59 Internal Rejection, 50 Equilibrium, Box)
+    bool                 ShowInternalRebalanceLiquidity   = true
+    bool                 ShowInternalRejectionLiquidity   = true
+    bool                 ShowEquilibrium                  = true
+    bool                 ShowRebalanceBox                 = true
+    color                RebalanceColor                   = #EF4444FF
+    int                  RebalanceLineWidth               = 1
+    LineStyleType        EquilibriumLineStyle             = LineStyleType.Dotted
+
+    // Extensions & Filters
+    AlgoFilterMode       AlgoMode                         = AlgoFilterMode.AllCore
+    bool                 ShowErdLevels                    = false
     color                ErdColor                         = #FF9800FF
     LineStyleType        ErdLineStyle                     = LineStyleType.Dashed
     int                  ErdLineWidth                     = 1
 
+    bool                 ShowConsequentEncroachmentLevels = false
+    bool                 ShowInverseLevels                = false
+    bool                 ShowStandardDeviationLevels      = false
     color                AuxiliaryLevelColor              = #787B86CC
     LineStyleType        AuxiliaryLevelLineStyle          = LineStyleType.Dotted
     int                  AuxiliaryLevelLineWidth          = 1
 
-    color                OrderBlockZoneColor              = #2962FF14
-
+    // Labels
     bool                 ShowLabels                       = true
+    LabelFormatMode      LabelFormat                      = LabelFormatMode.Numeric
     int                  RightOffsetBars                  = 3
 
 
@@ -210,9 +256,12 @@ export type ZoneDrawing
 
 
 export type PartitionDrawings
-    map<int, LevelDrawing> MapLevelDrawings    = na
-    ZoneDrawing            LowerOrderBlockZone = na
-    ZoneDrawing            UpperOrderBlockZone = na
+    map<int, LevelDrawing> MapLevelDrawings   = na
+    ZoneDrawing            LowerLiquidityZone = na
+    ZoneDrawing            UpperLiquidityZone = na
+    ZoneDrawing            LowerFlowGateZone  = na
+    ZoneDrawing            UpperFlowGateZone  = na
+    ZoneDrawing            RebalanceZone      = na
 
 
 export type DrawingsHolder
@@ -240,9 +289,12 @@ export getPartitionsHolderInstance(int maxPartitions = 2) =>
 
 createPartitionDrawings() =>
     PartitionDrawings.new(
-        MapLevelDrawings    = map.new<int, LevelDrawing>(),
-        LowerOrderBlockZone = ZoneDrawing.new(),
-        UpperOrderBlockZone = ZoneDrawing.new()
+        MapLevelDrawings   = map.new<int, LevelDrawing>(),
+        LowerLiquidityZone = ZoneDrawing.new(),
+        UpperLiquidityZone = ZoneDrawing.new(),
+        LowerFlowGateZone  = ZoneDrawing.new(),
+        UpperFlowGateZone  = ZoneDrawing.new(),
+        RebalanceZone      = ZoneDrawing.new()
     )
 
 
@@ -391,15 +443,71 @@ export computeFixedBase0Bounds(float referencePrice, Po3Hierarchy hierarchy, Par
 
 
 //====================================================================
-// LEVEL & PARTITION METHODS
+// LEVEL, LAYER & PARTITION METHODS
 //====================================================================
 
 makeLevelKey(LevelCategory category, int slotIndex) =>
     ( ( category.toCategoryId() * 100 ) + slotIndex )
 
 
+formatPo3NumberText(float po3Number) =>
+    bool isWholeNumber = ( math.abs(po3Number - math.round(po3Number)) < 1e-4 )
+    isWholeNumber ? str.tostring(int(math.round(po3Number))) : str.tostring(po3Number, "#.#")
+
+
+buildBoundaryPo3Tag(float boundaryPrice, bool isHighBoundary, Po3Hierarchy hierarchy, PartitionShiftMode shiftMode, bool showHigherPo3Confluence) =>
+    string po3Text = not( na(hierarchy) ) ? formatPo3NumberText(hierarchy.EffectivePo3) : "PO3"
+    string tagText = "[" + po3Text + ( isHighBoundary ? " H]" : " L]" )
+
+    if ( showHigherPo3Confluence and not( na(boundaryPrice) ) and not( na(hierarchy) ) and ( hierarchy.PriceScale > 0.0 ) and ( hierarchy.PowerExponent < 12 ) )
+        float priceScale      = hierarchy.PriceScale
+        float scaledBoundary  = ( boundaryPrice * priceScale )
+        float scaledTolerance = math.max(1e-5, ( syminfo.mintick * priceScale ) * 0.51)
+
+        for higherExponent = ( hierarchy.PowerExponent + 1 ) to 12
+            float higherPo3   = getPo3ValueByExponent(higherExponent)
+            float higherShift = switch shiftMode
+                PartitionShiftMode.HalfUp   => ( higherPo3 * 0.5 )
+                PartitionShiftMode.HalfDown => ( -higherPo3 * 0.5 )
+                =>                             0.0
+
+            float nearestHigherBoundary = ( ( math.round(( scaledBoundary - higherShift ) / higherPo3) * higherPo3 ) + higherShift )
+            if ( math.abs(scaledBoundary - nearestHigherBoundary) <= scaledTolerance )
+                tagText += "[" + str.tostring(int(higherPo3)) + "]"
+
+    tagText
+
+
+export resolveTrifectaLayerByRatio(float ratio) =>
+    TrifectaLayer resolvedLayer = TrifectaLayer.Flow
+    if ( na(ratio) or ( ratio < -0.0001 ) or ( ratio > 1.0001 ) )
+        resolvedLayer := TrifectaLayer.External
+    else if ( ( ratio <= 0.1999 ) or ( ratio >= 0.8001 ) )
+        resolvedLayer := TrifectaLayer.Liquidity
+    else if ( ( ratio >= 0.4099 ) and ( ratio <= 0.5901 ) )
+        resolvedLayer := TrifectaLayer.Rebalance
+    resolvedLayer
+
+
+isLayerActiveInSettings(TrifectaLayer layer, Settings settings) =>
+    switch layer
+        TrifectaLayer.Liquidity => ( settings.ShowLiquidityRejection or settings.ShowLiquidityLevel or settings.ShowLiquidityLlod or settings.ShowLiquidityBox or settings.ShowGip )
+        TrifectaLayer.Flow      => ( settings.ShowMarketSweetSpot or settings.ShowFlowNonGoldbach or settings.ShowFlowBox )
+        TrifectaLayer.Rebalance => ( settings.ShowInternalRebalanceLiquidity or settings.ShowInternalRejectionLiquidity or settings.ShowEquilibrium or settings.ShowRebalanceBox )
+        =>                         true
+
+
+formatInnerLevelTag(int percentInt, string trifectaSuffix, string classicTag, LabelFormatMode labelFormat) =>
+    string twoDigitNumber = ( percentInt < 10 ) ? ( "0" + str.tostring(percentInt) ) : str.tostring(percentInt)
+    switch labelFormat
+        LabelFormatMode.Trifecta => "[" + twoDigitNumber + " " + trifectaSuffix + "]"
+        LabelFormatMode.Classic  => classicTag
+        =>                          "[" + twoDigitNumber + "]"
+
+
 registerPartitionLevel(Partition this, int slotIndex, float ratio, float priceLevel, string tag, LevelCategory category, bool showLabel = true) =>
-    int levelKey = makeLevelKey(category, slotIndex)
+    int           levelKey   = makeLevelKey(category, slotIndex)
+    TrifectaLayer levelLayer = resolveTrifectaLayerByRatio(ratio)
     this.MapLevels.put(
         levelKey,
         Level.new(
@@ -408,6 +516,7 @@ registerPartitionLevel(Partition this, int slotIndex, float ratio, float priceLe
             Price     = priceLevel,
             Tag       = tag,
             Category  = category,
+            Layer     = levelLayer,
             ShowLabel = showLabel
         )
     )
@@ -421,33 +530,61 @@ isCoreRatioAllowedByAlgo(int algoFlag, AlgoFilterMode algoMode) =>
         =>                      true
 
 
-populateCoreLevelsInternal(Partition this, AlgoFilterMode algoMode, bool showRangeBoundaries, bool showEquilibrium, bool showCoreLevels) =>
-    float lowPrice  = this.LowPrice
-    float rangeSpan = this.RangeSpan
+populateTrifectaLayersInternal(Partition this, Settings settings, Po3Hierarchy hierarchy, bool includeInnerLevels) =>
+    float           lowPrice    = this.LowPrice
+    float           highPrice   = this.HighPrice
+    float           rangeSpan   = this.RangeSpan
+    LabelFormatMode labelFormat = settings.LabelFormat
 
-    // CoreGoldbachAlgoFlags: 1 = Algo1 (MMxM), 2 = Algo2 (Trending), 3 = Both, 0 = EQ Center
-    array<float>  coreRatios    = array.from(0.00, 0.03, 0.11, 0.17, 0.29, 0.41, 0.47, 0.50, 0.53, 0.59, 0.71, 0.83, 0.89, 0.97, 1.00)
-    array<string> coreTags      = array.from("0% HL", "3% RB", "11% OB", "17% FVG", "29% LV", "41% BR", "47% MB", "50% EQ", "53% MB", "59% BR", "71% LV", "83% FVG", "89% OB", "97% RB", "100% HL")
-    array<int>    coreAlgoFlags = array.from(1, 3, 3, 3, 3, 3, 2, 0, 2, 3, 3, 3, 3, 3, 1)
+    // 0. Dealing Range Boundaries ([PO3 L] / [PO3 H])
+    if ( settings.ShowRangeBoundaries )
+        string lowBoundaryTag  = buildBoundaryPo3Tag(lowPrice,  false, hierarchy, settings.ShiftMode, settings.ShowHigherPo3Confluence)
+        string highBoundaryTag = buildBoundaryPo3Tag(highPrice, true,  hierarchy, settings.ShiftMode, settings.ShowHigherPo3Confluence)
+        registerPartitionLevel(this, 0, 0.00, lowPrice,  lowBoundaryTag,  LevelCategory.RangeBoundary, true)
+        registerPartitionLevel(this, 1, 1.00, highPrice, highBoundaryTag, LevelCategory.RangeBoundary, true)
 
-    int coreCount = coreRatios.size()
-    for levelIndex = 0 to ( coreCount - 1 )
-        float ratio         = coreRatios.get(levelIndex)
-        int   algoFlag      = coreAlgoFlags.get(levelIndex)
-        bool  isBoundary    = ( ( levelIndex == 0 ) or ( levelIndex == ( coreCount - 1 ) ) )
-        bool  isEquilibrium = ( ratio == 0.50 )
+    // 50% Equilibrium (Rebalance Layer Center — also shown on historical partitions when Equilibrium is enabled)
+    if ( settings.ShowEquilibrium )
+        string eqTag = formatInnerLevelTag(50, "EQ", "50% EQ", labelFormat)
+        registerPartitionLevel(this, 0, 0.50, this.EquilibriumPrice, eqTag, LevelCategory.Equilibrium, true)
 
-        if ( isBoundary )
-            if ( showRangeBoundaries )
-                int   boundarySlot  = ( levelIndex == 0 ) ? 0 : 1
-                float boundaryPrice = ( levelIndex == 0 ) ? lowPrice : this.HighPrice
-                registerPartitionLevel(this, boundarySlot, ratio, boundaryPrice, coreTags.get(levelIndex), LevelCategory.RangeBoundary, true)
-        else if ( isEquilibrium )
-            if ( showEquilibrium )
-                registerPartitionLevel(this, 0, ratio, this.EquilibriumPrice, coreTags.get(levelIndex), LevelCategory.Equilibrium, true)
-        else if ( showCoreLevels and isCoreRatioAllowedByAlgo(algoFlag, algoMode) )
-            float corePrice = math.round_to_mintick(lowPrice + ( rangeSpan * ratio ))
-            registerPartitionLevel(this, levelIndex, ratio, corePrice, coreTags.get(levelIndex), LevelCategory.CoreGoldbach, true)
+    if ( includeInnerLevels )
+        // 1. Liquidity Layer [Green]
+        if ( settings.ShowLiquidityRejection and isCoreRatioAllowedByAlgo(3, settings.AlgoMode) )
+            registerPartitionLevel(this, 0, 0.03, math.round_to_mintick(lowPrice + ( rangeSpan * 0.03 )), formatInnerLevelTag(3,  "REJ", "3% RB",  labelFormat), LevelCategory.LiquidityRejection, true)
+            registerPartitionLevel(this, 1, 0.97, math.round_to_mintick(lowPrice + ( rangeSpan * 0.97 )), formatInnerLevelTag(97, "REJ", "97% RB", labelFormat), LevelCategory.LiquidityRejection, true)
+
+        if ( settings.ShowLiquidityLlod )
+            registerPartitionLevel(this, 0, 0.07, math.round_to_mintick(lowPrice + ( rangeSpan * 0.07 )), formatInnerLevelTag(7,  "LLOD", "7% LLOD",  labelFormat), LevelCategory.LastLineOfDefence, true)
+            registerPartitionLevel(this, 1, 0.93, math.round_to_mintick(lowPrice + ( rangeSpan * 0.93 )), formatInnerLevelTag(93, "LLOD", "93% LLOD", labelFormat), LevelCategory.LastLineOfDefence, true)
+
+        if ( settings.ShowLiquidityLevel and isCoreRatioAllowedByAlgo(3, settings.AlgoMode) )
+            registerPartitionLevel(this, 0, 0.11, math.round_to_mintick(lowPrice + ( rangeSpan * 0.11 )), formatInnerLevelTag(11, "LIQ", "11% OB", labelFormat), LevelCategory.LiquidityLevel, true)
+            registerPartitionLevel(this, 1, 0.89, math.round_to_mintick(lowPrice + ( rangeSpan * 0.89 )), formatInnerLevelTag(89, "LIQ", "89% OB", labelFormat), LevelCategory.LiquidityLevel, true)
+
+        if ( settings.ShowGip and isCoreRatioAllowedByAlgo(3, settings.AlgoMode) )
+            registerPartitionLevel(this, 0, 0.17, math.round_to_mintick(lowPrice + ( rangeSpan * 0.17 )), formatInnerLevelTag(17, "GIP", "17% FVG", labelFormat), LevelCategory.GoldbachInversionPoint, true)
+            registerPartitionLevel(this, 1, 0.83, math.round_to_mintick(lowPrice + ( rangeSpan * 0.83 )), formatInnerLevelTag(83, "GIP", "83% FVG", labelFormat), LevelCategory.GoldbachInversionPoint, true)
+
+        // 2. Flow Layer [Blue]
+        if ( settings.ShowMarketSweetSpot and isCoreRatioAllowedByAlgo(3, settings.AlgoMode) )
+            registerPartitionLevel(this, 0, 0.29, math.round_to_mintick(lowPrice + ( rangeSpan * 0.29 )), formatInnerLevelTag(29, "MSS", "29% LV", labelFormat), LevelCategory.MarketSweetSpot, true)
+            registerPartitionLevel(this, 1, 0.71, math.round_to_mintick(lowPrice + ( rangeSpan * 0.71 )), formatInnerLevelTag(71, "MSS", "71% LV", labelFormat), LevelCategory.MarketSweetSpot, true)
+
+        if ( settings.ShowFlowNonGoldbach )
+            registerPartitionLevel(this, 0, 0.23, math.round_to_mintick(lowPrice + ( rangeSpan * 0.23 )), formatInnerLevelTag(23, "NGB", "23% NGB", labelFormat), LevelCategory.FlowNonGoldbach, true)
+            registerPartitionLevel(this, 1, 0.35, math.round_to_mintick(lowPrice + ( rangeSpan * 0.35 )), formatInnerLevelTag(35, "NGB", "35% NGB", labelFormat), LevelCategory.FlowNonGoldbach, true)
+            registerPartitionLevel(this, 2, 0.65, math.round_to_mintick(lowPrice + ( rangeSpan * 0.65 )), formatInnerLevelTag(65, "NGB", "65% NGB", labelFormat), LevelCategory.FlowNonGoldbach, true)
+            registerPartitionLevel(this, 3, 0.77, math.round_to_mintick(lowPrice + ( rangeSpan * 0.77 )), formatInnerLevelTag(77, "NGB", "77% NGB", labelFormat), LevelCategory.FlowNonGoldbach, true)
+
+        // 3. Rebalance Layer [Red]
+        if ( settings.ShowInternalRejectionLiquidity and isCoreRatioAllowedByAlgo(3, settings.AlgoMode) )
+            registerPartitionLevel(this, 0, 0.41, math.round_to_mintick(lowPrice + ( rangeSpan * 0.41 )), formatInnerLevelTag(41, "REJ", "41% BR", labelFormat), LevelCategory.InternalRejectionLiquidity, true)
+            registerPartitionLevel(this, 1, 0.59, math.round_to_mintick(lowPrice + ( rangeSpan * 0.59 )), formatInnerLevelTag(59, "REJ", "59% BR", labelFormat), LevelCategory.InternalRejectionLiquidity, true)
+
+        if ( settings.ShowInternalRebalanceLiquidity and isCoreRatioAllowedByAlgo(2, settings.AlgoMode) )
+            registerPartitionLevel(this, 0, 0.47, math.round_to_mintick(lowPrice + ( rangeSpan * 0.47 )), formatInnerLevelTag(47, "REB", "47% MB", labelFormat), LevelCategory.InternalRebalanceLiquidity, true)
+            registerPartitionLevel(this, 1, 0.53, math.round_to_mintick(lowPrice + ( rangeSpan * 0.53 )), formatInnerLevelTag(53, "REB", "53% MB", labelFormat), LevelCategory.InternalRebalanceLiquidity, true)
 
     true
 
@@ -460,20 +597,11 @@ populatePartitionLevels(Partition this, Settings settings, Po3Hierarchy hierarch
     float rangeSpan = this.RangeSpan
 
     if ( not( na(lowPrice) ) and not( na(highPrice) ) and not( na(rangeSpan) ) and ( rangeSpan > 0.0 ) )
-        // 1. Range Boundaries (0%, 100%), Equilibrium (50%), and Core Goldbach Partitions (3, 11, 17, 29, 41, 47, 53, 59, 71, 83, 89, 97)
-        populateCoreLevelsInternal(this, settings.AlgoMode, settings.ShowRangeBoundaries, settings.ShowEquilibrium, ( includeInnerLevels and settings.ShowCoreLevels ))
+        // 1. Boundaries + Trifecta Layers (Liquidity [Green], Flow [Blue], Rebalance [Red])
+        populateTrifectaLayersInternal(this, settings, hierarchy, includeInnerLevels)
 
         if ( includeInnerLevels )
-            // 2. Non-Goldbach Semi-Prime Splitters (23, 35, 65, 77)
-            if ( settings.ShowNonGoldbachLevels )
-                array<float>  nonGoldbachRatios = array.from(0.23, 0.35, 0.65, 0.77)
-                array<string> nonGoldbachTags   = array.from("23% NGB", "35% NGB", "65% NGB", "77% NGB")
-                for slotIndex = 0 to ( nonGoldbachRatios.size() - 1 )
-                    float ratio      = nonGoldbachRatios.get(slotIndex)
-                    float priceLevel = math.round_to_mintick(lowPrice + ( rangeSpan * ratio ))
-                    registerPartitionLevel(this, slotIndex, ratio, priceLevel, nonGoldbachTags.get(slotIndex), LevelCategory.NonGoldbach, true)
-
-            // 3. External Range Delimiters (-11.11% / +111.11% exact 1/9 PO3-2 extensions)
+            // 2. External Range Delimiters (-11.11% / +111.11% exact 1/9 PO3-2 extensions)
             if ( settings.ShowErdLevels )
                 float lowerErdRatio = ( -1.0 / 9.0 )
                 float upperErdRatio = ( 10.0 / 9.0 )
@@ -482,31 +610,35 @@ populatePartitionLevels(Partition this, Settings settings, Po3Hierarchy hierarch
                 registerPartitionLevel(this, 0, lowerErdRatio, lowerErdPrice, "-11.1% ERD", LevelCategory.ExternalRangeDelimiter, true)
                 registerPartitionLevel(this, 1, upperErdRatio, upperErdPrice, "111.1% ERD", LevelCategory.ExternalRangeDelimiter, true)
 
-            // 4. Consequent Encroachment (CE / MT) Block Midpoints
+            // 3. Consequent Encroachment (CE / MT) Block Midpoints
             if ( settings.ShowConsequentEncroachmentLevels )
-                array<float> midpointLadder = settings.ShowNonGoldbachLevels ? array.from(0.00, 0.03, 0.11, 0.17, 0.23, 0.29, 0.35, 0.41, 0.47, 0.53, 0.59, 0.65, 0.71, 0.77, 0.83, 0.89, 0.97, 1.00) : array.from(0.00, 0.03, 0.11, 0.17, 0.29, 0.41, 0.47, 0.53, 0.59, 0.71, 0.83, 0.89, 0.97, 1.00)
+                array<float> midpointLadder = settings.ShowFlowNonGoldbach ? array.from(0.00, 0.03, 0.11, 0.17, 0.23, 0.29, 0.35, 0.41, 0.47, 0.53, 0.59, 0.65, 0.71, 0.77, 0.83, 0.89, 0.97, 1.00) : array.from(0.00, 0.03, 0.11, 0.17, 0.29, 0.41, 0.47, 0.53, 0.59, 0.71, 0.83, 0.89, 0.97, 1.00)
                 for ladderIndex = 0 to ( midpointLadder.size() - 2 )
                     float lowerRatio = midpointLadder.get(ladderIndex)
                     float upperRatio = midpointLadder.get(ladderIndex + 1)
                     if ( not( ( lowerRatio == 0.47 ) and ( upperRatio == 0.53 ) ) )
-                        float  midpointRatio = ( ( lowerRatio + upperRatio ) * 0.5 )
-                        float  midpointPrice = math.round_to_mintick(lowPrice + ( rangeSpan * midpointRatio ))
-                        string midpointTag   = str.tostring(midpointRatio * 100.0, "#.#") + "% CE"
-                        registerPartitionLevel(this, ladderIndex, midpointRatio, midpointPrice, midpointTag, LevelCategory.ConsequentEncroachment, false)
+                        float         midpointRatio  = ( ( lowerRatio + upperRatio ) * 0.5 )
+                        bool          collidesWithLlod = ( settings.ShowLiquidityLlod and ( ( math.abs(midpointRatio - 0.07) < 1e-4 ) or ( math.abs(midpointRatio - 0.93) < 1e-4 ) ) )
+                        TrifectaLayer midpointLayer  = resolveTrifectaLayerByRatio(midpointRatio)
+                        if ( not( collidesWithLlod ) and isLayerActiveInSettings(midpointLayer, settings) )
+                            float  midpointPrice = math.round_to_mintick(lowPrice + ( rangeSpan * midpointRatio ))
+                            string midpointTag   = str.tostring(midpointRatio * 100.0, "#.#") + "% CE"
+                            registerPartitionLevel(this, ladderIndex, midpointRatio, midpointPrice, midpointTag, LevelCategory.ConsequentEncroachment, false)
 
-            // 5. Inverse Goldbach Numbers (14, 32, 38, 56, 74, 79, 92, 95, 98)
+            // 4. Inverse Goldbach Numbers (14, 32, 38, 56, 74, 79, 92, 95, 98)
             if ( settings.ShowInverseLevels )
                 array<float>  inverseRatios = array.from(0.14, 0.32, 0.38, 0.56, 0.74, 0.79, 0.92, 0.95, 0.98)
                 array<string> inverseTags   = array.from("14% INV", "32% INV", "38% INV", "56% INV", "74% INV", "79% INV", "92% INV", "95% INV", "98% INV")
                 for slotIndex = 0 to ( inverseRatios.size() - 1 )
-                    float ratio             = inverseRatios.get(slotIndex)
-                    bool  collidesWithCoreCe = ( ( ratio == 0.14 ) or ( ratio == 0.56 ) )
-                    bool  collidesWithNgbCe  = ( settings.ShowNonGoldbachLevels and ( ( ratio == 0.32 ) or ( ratio == 0.38 ) or ( ratio == 0.74 ) ) )
-                    if ( not( settings.ShowConsequentEncroachmentLevels and ( collidesWithCoreCe or collidesWithNgbCe ) ) )
+                    float         ratio              = inverseRatios.get(slotIndex)
+                    TrifectaLayer inverseLayer       = resolveTrifectaLayerByRatio(ratio)
+                    bool          collidesWithCoreCe = ( ( ratio == 0.14 ) or ( ratio == 0.56 ) )
+                    bool          collidesWithNgbCe  = ( settings.ShowFlowNonGoldbach and ( ( ratio == 0.32 ) or ( ratio == 0.38 ) or ( ratio == 0.74 ) ) )
+                    if ( isLayerActiveInSettings(inverseLayer, settings) and not( settings.ShowConsequentEncroachmentLevels and ( collidesWithCoreCe or collidesWithNgbCe ) ) )
                         float priceLevel = math.round_to_mintick(lowPrice + ( rangeSpan * ratio ))
                         registerPartitionLevel(this, slotIndex, ratio, priceLevel, inverseTags.get(slotIndex), LevelCategory.InverseGoldbach, true)
 
-            // 6. Dynamic Anchor Standard Deviation PO3 Steps (±PO3-2 and ±PO3-1 around Equilibrium)
+            // 5. Dynamic Anchor Standard Deviation PO3 Steps (±PO3-2 and ±PO3-1 around Equilibrium)
             if ( settings.ShowStandardDeviationLevels and ( settings.RangeMode == DealingRangeMode.DynamicAnchor ) and not( na(hierarchy) ) and ( hierarchy.PriceScale > 0.0 ) )
                 float  equilibriumPrice  = this.EquilibriumPrice
                 float  twoStepPriceDelta = ( hierarchy.TwoStepsLowerPo3 / hierarchy.PriceScale )
@@ -514,15 +646,14 @@ populatePartitionLevels(Partition this, Settings settings, Po3Hierarchy hierarch
                 string twoStepLabel      = str.tostring(int(hierarchy.TwoStepsLowerPo3))
                 string oneStepLabel      = str.tostring(int(hierarchy.OneStepLowerPo3))
 
-                float upperTwoStepPrice = math.round_to_mintick(equilibriumPrice + twoStepPriceDelta)
-                float lowerTwoStepPrice = math.round_to_mintick(equilibriumPrice - twoStepPriceDelta)
-                float upperOneStepPrice = math.round_to_mintick(equilibriumPrice + oneStepPriceDelta)
-                float lowerOneStepPrice = math.round_to_mintick(equilibriumPrice - oneStepPriceDelta)
-
-                registerPartitionLevel(this, 0, ( ( upperTwoStepPrice - lowPrice ) / rangeSpan ), upperTwoStepPrice, "+" + twoStepLabel + " STDV", LevelCategory.StandardDeviationPo3, true)
-                registerPartitionLevel(this, 1, ( ( lowerTwoStepPrice - lowPrice ) / rangeSpan ), lowerTwoStepPrice, "-" + twoStepLabel + " STDV", LevelCategory.StandardDeviationPo3, true)
-                registerPartitionLevel(this, 2, ( ( upperOneStepPrice - lowPrice ) / rangeSpan ), upperOneStepPrice, "+" + oneStepLabel + " STDV", LevelCategory.StandardDeviationPo3, true)
-                registerPartitionLevel(this, 3, ( ( lowerOneStepPrice - lowPrice ) / rangeSpan ), lowerOneStepPrice, "-" + oneStepLabel + " STDV", LevelCategory.StandardDeviationPo3, true)
+                array<float>  stdvPrices = array.from(math.round_to_mintick(equilibriumPrice + twoStepPriceDelta), math.round_to_mintick(equilibriumPrice - twoStepPriceDelta), math.round_to_mintick(equilibriumPrice + oneStepPriceDelta), math.round_to_mintick(equilibriumPrice - oneStepPriceDelta))
+                array<string> stdvTags   = array.from("+" + twoStepLabel + " STDV", "-" + twoStepLabel + " STDV", "+" + oneStepLabel + " STDV", "-" + oneStepLabel + " STDV")
+                for slotIndex = 0 to ( stdvPrices.size() - 1 )
+                    float         stdvPrice = stdvPrices.get(slotIndex)
+                    float         stdvRatio = ( ( stdvPrice - lowPrice ) / rangeSpan )
+                    TrifectaLayer stdvLayer = resolveTrifectaLayerByRatio(stdvRatio)
+                    if ( isLayerActiveInSettings(stdvLayer, settings) )
+                        registerPartitionLevel(this, slotIndex, stdvRatio, stdvPrice, stdvTags.get(slotIndex), LevelCategory.StandardDeviationPo3, true)
 
     true
 
@@ -548,6 +679,10 @@ export method getPriceAtRatio(Partition this, float ratio) =>
 
 export method getRatioAtPrice(Partition this, float priceLevel) =>
     ( not( na(this) ) and not( na(priceLevel) ) and not( na(this.LowPrice) ) and not( na(this.RangeSpan) ) and ( this.RangeSpan > 0.0 ) ) ? ( ( priceLevel - this.LowPrice ) / this.RangeSpan ) : float(na)
+
+
+export method getLayerAtPrice(Partition this, float priceLevel) =>
+    resolveTrifectaLayerByRatio(this.getRatioAtPrice(priceLevel))
 
 
 export method getNearestLevel(Partition this, float referencePrice) =>
@@ -704,10 +839,16 @@ method deleteAll(PartitionDrawings this) =>
         for [_, levelDrawing] in this.MapLevelDrawings
             levelDrawing.clearLevelDrawing()
         this.MapLevelDrawings.clear()
-    if ( not( na(this.LowerOrderBlockZone) ) )
-        this.LowerOrderBlockZone.clearZoneDrawing()
-    if ( not( na(this.UpperOrderBlockZone) ) )
-        this.UpperOrderBlockZone.clearZoneDrawing()
+    if ( not( na(this.LowerLiquidityZone) ) )
+        this.LowerLiquidityZone.clearZoneDrawing()
+    if ( not( na(this.UpperLiquidityZone) ) )
+        this.UpperLiquidityZone.clearZoneDrawing()
+    if ( not( na(this.LowerFlowGateZone) ) )
+        this.LowerFlowGateZone.clearZoneDrawing()
+    if ( not( na(this.UpperFlowGateZone) ) )
+        this.UpperFlowGateZone.clearZoneDrawing()
+    if ( not( na(this.RebalanceZone) ) )
+        this.RebalanceZone.clearZoneDrawing()
     true
 
 
@@ -737,28 +878,56 @@ method getOrCreatePartitionDrawings(DrawingsHolder this, int partitionKey) =>
     partitionDrawings
 
 
+resolveZoneFillColor(color baseColor) =>
+    ( color.t(baseColor) > 0 ) ? baseColor : color.new(baseColor, 88)
+
+
 resolveLevelVisualStyle(LevelCategory category, Settings settings) =>
-    color  resolvedColor = settings.CoreLevelColor
-    string resolvedStyle = settings.CoreLevelLineStyle.toLineStyle()
-    int    resolvedWidth = settings.CoreLevelLineWidth
+    color  resolvedColor = settings.LiquidityColor
+    string resolvedStyle = line.style_solid
+    int    resolvedWidth = settings.LiquidityLineWidth
 
     switch category
         LevelCategory.RangeBoundary =>
             resolvedColor := settings.BoundaryColor
             resolvedStyle := settings.BoundaryLineStyle.toLineStyle()
             resolvedWidth := settings.BoundaryLineWidth
+        LevelCategory.LiquidityRejection =>
+            resolvedColor := settings.LiquidityColor
+            resolvedStyle := line.style_solid
+            resolvedWidth := settings.LiquidityLineWidth
+        LevelCategory.LiquidityLevel =>
+            resolvedColor := settings.LiquidityColor
+            resolvedStyle := line.style_solid
+            resolvedWidth := settings.LiquidityLineWidth
+        LevelCategory.LastLineOfDefence =>
+            resolvedColor := settings.LiquidityColor
+            resolvedStyle := line.style_dashed
+            resolvedWidth := settings.LiquidityLineWidth
+        LevelCategory.GoldbachInversionPoint =>
+            resolvedColor := settings.GipColor
+            resolvedStyle := settings.GipLineStyle.toLineStyle()
+            resolvedWidth := settings.GipLineWidth
+        LevelCategory.MarketSweetSpot =>
+            resolvedColor := settings.FlowColor
+            resolvedStyle := settings.MarketSweetSpotLineStyle.toLineStyle()
+            resolvedWidth := settings.MarketSweetSpotLineWidth
+        LevelCategory.FlowNonGoldbach =>
+            resolvedColor := settings.FlowColor
+            resolvedStyle := line.style_solid
+            resolvedWidth := settings.FlowLineWidth
+        LevelCategory.InternalRejectionLiquidity =>
+            resolvedColor := settings.RebalanceColor
+            resolvedStyle := line.style_solid
+            resolvedWidth := settings.RebalanceLineWidth
+        LevelCategory.InternalRebalanceLiquidity =>
+            resolvedColor := settings.RebalanceColor
+            resolvedStyle := line.style_solid
+            resolvedWidth := settings.RebalanceLineWidth
         LevelCategory.Equilibrium =>
-            resolvedColor := settings.EquilibriumColor
+            resolvedColor := settings.RebalanceColor
             resolvedStyle := settings.EquilibriumLineStyle.toLineStyle()
-            resolvedWidth := settings.EquilibriumLineWidth
-        LevelCategory.CoreGoldbach =>
-            resolvedColor := settings.CoreLevelColor
-            resolvedStyle := settings.CoreLevelLineStyle.toLineStyle()
-            resolvedWidth := settings.CoreLevelLineWidth
-        LevelCategory.NonGoldbach =>
-            resolvedColor := settings.NonGoldbachColor
-            resolvedStyle := settings.NonGoldbachLineStyle.toLineStyle()
-            resolvedWidth := settings.NonGoldbachLineWidth
+            resolvedWidth := settings.RebalanceLineWidth
         LevelCategory.ExternalRangeDelimiter =>
             resolvedColor := settings.ErdColor
             resolvedStyle := settings.ErdLineStyle.toLineStyle()
@@ -847,18 +1016,42 @@ method renderPartitionDrawings(PartitionDrawings this, Partition partition, Sett
             bool showThisLabel                = ( showPartitionLabels and levelItem.ShowLabel )
             levelDrawing.renderLevelDrawing(startTime, endTime, levelItem.Price, lineColor, lineStyle, lineWidth, showThisLabel, levelItem.Tag)
 
-        // Order Block Zone Shading (11% OB -> 17% FVG and 83% FVG -> 89% OB)
-        bool shouldShadeZones = ( settings.ShowOrderBlockZones and ( partition.IsActive or settings.ShowHistoricalInnerLevels ) )
-        if ( shouldShadeZones )
-            float lowerZoneBottom = partition.getPriceAtRatio(0.11)
-            float lowerZoneTop    = partition.getPriceAtRatio(0.17)
-            float upperZoneBottom = partition.getPriceAtRatio(0.83)
-            float upperZoneTop    = partition.getPriceAtRatio(0.89)
-            this.LowerOrderBlockZone.renderZoneDrawing(true, startTime, endTime, lowerZoneTop, lowerZoneBottom, settings.OrderBlockZoneColor)
-            this.UpperOrderBlockZone.renderZoneDrawing(true, startTime, endTime, upperZoneTop, upperZoneBottom, settings.OrderBlockZoneColor)
+        bool allowInnerZones = ( partition.IsActive or settings.ShowHistoricalInnerLevels )
+
+        // 1. Liquidity Layer Box ([03–11] & [89–97], or Wide [00–17] & [83–100])
+        if ( allowInnerZones and settings.ShowLiquidityBox )
+            color liqFillColor   = resolveZoneFillColor(settings.LiquidityColor)
+            float lowerLiqBottom = partition.getPriceAtRatio(settings.LiquidityBoxWide ? 0.00 : 0.03)
+            float lowerLiqTop    = partition.getPriceAtRatio(settings.LiquidityBoxWide ? 0.17 : 0.11)
+            float upperLiqBottom = partition.getPriceAtRatio(settings.LiquidityBoxWide ? 0.83 : 0.89)
+            float upperLiqTop    = partition.getPriceAtRatio(settings.LiquidityBoxWide ? 1.00 : 0.97)
+            this.LowerLiquidityZone.renderZoneDrawing(true, startTime, endTime, lowerLiqTop, lowerLiqBottom, liqFillColor)
+            this.UpperLiquidityZone.renderZoneDrawing(true, startTime, endTime, upperLiqTop, upperLiqBottom, liqFillColor)
         else
-            this.LowerOrderBlockZone.clearZoneDrawing()
-            this.UpperOrderBlockZone.clearZoneDrawing()
+            this.LowerLiquidityZone.clearZoneDrawing()
+            this.UpperLiquidityZone.clearZoneDrawing()
+
+        // 2. Flow Layer Box ([23–35] & [65–77], or Small [26–32] & [68–74])
+        if ( allowInnerZones and settings.ShowFlowBox )
+            color flowFillColor   = resolveZoneFillColor(settings.FlowColor)
+            float lowerFlowBottom = partition.getPriceAtRatio(settings.FlowBoxSmall ? 0.26 : 0.23)
+            float lowerFlowTop    = partition.getPriceAtRatio(settings.FlowBoxSmall ? 0.32 : 0.35)
+            float upperFlowBottom = partition.getPriceAtRatio(settings.FlowBoxSmall ? 0.68 : 0.65)
+            float upperFlowTop    = partition.getPriceAtRatio(settings.FlowBoxSmall ? 0.74 : 0.77)
+            this.LowerFlowGateZone.renderZoneDrawing(true, startTime, endTime, lowerFlowTop, lowerFlowBottom, flowFillColor)
+            this.UpperFlowGateZone.renderZoneDrawing(true, startTime, endTime, upperFlowTop, upperFlowBottom, flowFillColor)
+        else
+            this.LowerFlowGateZone.clearZoneDrawing()
+            this.UpperFlowGateZone.clearZoneDrawing()
+
+        // 3. Rebalance Layer Box ([47–53] Internal Rebalance Core)
+        if ( allowInnerZones and settings.ShowRebalanceBox )
+            color rebalanceFillColor = resolveZoneFillColor(settings.RebalanceColor)
+            float rebalanceBottom    = partition.getPriceAtRatio(0.47)
+            float rebalanceTop       = partition.getPriceAtRatio(0.53)
+            this.RebalanceZone.renderZoneDrawing(true, startTime, endTime, rebalanceTop, rebalanceBottom, rebalanceFillColor)
+        else
+            this.RebalanceZone.clearZoneDrawing()
 
     true
 
