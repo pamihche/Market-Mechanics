@@ -685,9 +685,6 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
 
     // 1. Last-Bar Multi-Horizon Fetch (3 requests total: 1D Settlements+ADR20, 1W+AWR12, 1M — executes ONCE on barstate.islast)
     bool  didFetchHigherTimeframes = false
-    int   fetchedSubBars1D         = na
-    int   fetchedSubBars1W         = na
-    int   fetchedSubBars1M         = na
     float fetchedDailyAdr20        = na
     float fetchedWeeklyAwr12       = na
 
@@ -716,28 +713,28 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
     float mPrevClose     = na
 
     if ( isEnabled and barstate.islast and ( lastHtfFetchedTradingDay != currentTradingDayTimestamp ) )
-        [dt0, dt1, dt2, dt3, dt4, dt5, dt6, dt7, dt8, dt9, dt10, dt11, dt12, dt13, dt14, dt15, dt16, dt17, dt18, dt19, dt20, dt21, dt22, dc0, dc1, dc2, dc3, dc4, dc5, dc6, dc7, dc8, dc9, dc10, dc11, dc12, dc13, dc14, dc15, dc16, dc17, dc18, dc19, dc20, dc21, dc22, adr20, subBars1D] = request.security(
+        [dt0, dt1, dt2, dt3, dt4, dt5, dt6, dt7, dt8, dt9, dt10, dt11, dt12, dt13, dt14, dt15, dt16, dt17, dt18, dt19, dt20, dt21, dt22, dc0, dc1, dc2, dc3, dc4, dc5, dc6, dc7, dc8, dc9, dc10, dc11, dc12, dc13, dc14, dc15, dc16, dc17, dc18, dc19, dc20, dc21, dc22, adr20] = request.security(
             dailySettlementTickerId,
             "1D",
-            [time_close, time_close[1], time_close[2], time_close[3], time_close[4], time_close[5], time_close[6], time_close[7], time_close[8], time_close[9], time_close[10], time_close[11], time_close[12], time_close[13], time_close[14], time_close[15], time_close[16], time_close[17], time_close[18], time_close[19], time_close[20], time_close[21], time_close[22], close, close[1], close[2], close[3], close[4], close[5], close[6], close[7], close[8], close[9], close[10], close[11], close[12], close[13], close[14], close[15], close[16], close[17], close[18], close[19], close[20], close[21], close[22], getCompletedRangeAverageInternal(20), bar_index + 1],
+            [time_close, time_close[1], time_close[2], time_close[3], time_close[4], time_close[5], time_close[6], time_close[7], time_close[8], time_close[9], time_close[10], time_close[11], time_close[12], time_close[13], time_close[14], time_close[15], time_close[16], time_close[17], time_close[18], time_close[19], time_close[20], time_close[21], time_close[22], close, close[1], close[2], close[3], close[4], close[5], close[6], close[7], close[8], close[9], close[10], close[11], close[12], close[13], close[14], close[15], close[16], close[17], close[18], close[19], close[20], close[21], close[22], getCompletedRangeAverageInternal(20)],
             gaps                  = barmerge.gaps_off,
             lookahead             = barmerge.lookahead_on,
             ignore_invalid_symbol = true,
             calc_bars_count       = 30
         )
-        [fwCurrOpenT, fwCurrCloseT, fwCurrO, fwCurrH, fwCurrL, fwPrevOpenT, fwPrevCloseT, fwPrevO, fwPrevH, fwPrevL, fwPrevC, awr12, subBars1W] = request.security(
+        [fwCurrOpenT, fwCurrCloseT, fwCurrO, fwCurrH, fwCurrL, fwPrevOpenT, fwPrevCloseT, fwPrevO, fwPrevH, fwPrevL, fwPrevC, awr12] = request.security(
             syminfo.tickerid,
             weeklyFetchTimeFrame,
-            [time, time_close, open, high, low, time[1], time_close[1], open[1], high[1], low[1], close[1], getCompletedRangeAverageInternal(12), bar_index + 1],
+            [time, time_close, open, high, low, time[1], time_close[1], open[1], high[1], low[1], close[1], getCompletedRangeAverageInternal(12)],
             gaps                  = barmerge.gaps_off,
             lookahead             = barmerge.lookahead_on,
             ignore_invalid_symbol = true,
             calc_bars_count       = 15
         )
-        [fmCurrOpenT, fmCurrCloseT, fmCurrO, fmCurrH, fmCurrL, fmPrevOpenT, fmPrevCloseT, fmPrevO, fmPrevH, fmPrevL, fmPrevC, subBars1M] = request.security(
+        [fmCurrOpenT, fmCurrCloseT, fmCurrO, fmCurrH, fmCurrL, fmPrevOpenT, fmPrevCloseT, fmPrevO, fmPrevH, fmPrevL, fmPrevC] = request.security(
             syminfo.tickerid,
             "1M",
-            [time, time_close, open, high, low, time[1], time_close[1], open[1], high[1], low[1], close[1], bar_index + 1],
+            [time, time_close, open, high, low, time[1], time_close[1], open[1], high[1], low[1], close[1]],
             gaps                  = barmerge.gaps_off,
             lookahead             = barmerge.lookahead_on,
             ignore_invalid_symbol = true,
@@ -746,9 +743,6 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
 
         lastHtfFetchedTradingDay := currentTradingDayTimestamp
         didFetchHigherTimeframes := true
-        fetchedSubBars1D         := subBars1D
-        fetchedSubBars1W         := subBars1W
-        fetchedSubBars1M         := subBars1M
         fetchedDailyAdr20        := adr20
         fetchedWeeklyAwr12       := awr12
 
@@ -786,28 +780,7 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
         mPrevLow       := fmPrevL
         mPrevClose     := fmPrevC
 
-    // 2. Diagnostic Counters & Request Telemetry (post-security scope)
-    varip int diagTotalUpdateCalls   = 0
-    varip int diagEnabledUpdateCalls = 0
-    varip int diagLastBarFetchHits   = 0
-    varip int diagLastSubBars1D      = 0
-    varip int diagLastSubBars1W      = 0
-    varip int diagLastSubBars1M      = 0
-
-    diagTotalUpdateCalls += 1
-    if ( isEnabled )
-        diagEnabledUpdateCalls += 1
-    if ( didFetchHigherTimeframes )
-        diagLastBarFetchHits += 1
-        if ( not( na(fetchedSubBars1D) ) )
-            diagLastSubBars1D := fetchedSubBars1D
-        if ( not( na(fetchedSubBars1W) ) )
-            diagLastSubBars1W := fetchedSubBars1W
-        if ( not( na(fetchedSubBars1M) ) )
-            diagLastSubBars1M := fetchedSubBars1M
-        log.info("[REQ 1D+1W+1M] LAST-BAR HIT #{0} | chartBar={1} | chartTime={2} | subBars1D={3} | subBars1W={4} | subBars1M={5} | confirmedDailySettles={6}", str.tostring(diagLastBarFetchHits), str.tostring(bar_index), str.format_time(time, "yyyy-MM-dd HH:mm", TIMEZONE_NEW_YORK), str.tostring(fetchedSubBars1D), str.tostring(fetchedSubBars1W), str.tostring(fetchedSubBars1M), str.tostring(dailySettlementMap.size()))
-
-    // 3. Per-Bar Chart State Machine (ZERO request.security calls, ZERO MidnightOpen checks)
+    // 2. Per-Bar Chart State Machine (strictly isolated from request.security hoisting)
     varip int   previousTradingDayTimestamp = 0
     varip int   lastEvaluatedBarOpenTime    = -1
     varip bool  wasInPreSettlementWindow    = false
@@ -1111,23 +1084,6 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
 
             if ( isCustomSettlementActive and not( na(tradingDaysHolder.CurrentTradingDayInfo) ) )
                 tradingDaysHolder.CurrentTradingDayInfo.PreviousSettlementPrice := roundedCustomSettlement
-
-    if ( barstate.islast )
-        log.info(
-            "[ASSET.UPDATE SUMMARY] chartBars={0} | totalCalls={1} | enabledCalls={2}\n"
-            + "  LastBarFetchHits -> 1D+1W+1M={3} (0 historical, 0 1m)\n"
-            + "  SubContextBars   -> 1D={4} | 1W={5} | 1M={6}\n"
-            + "  Flags            -> isBarReplay={7} | isrealtime={8}",
-            str.tostring(bar_index + 1),
-            str.tostring(diagTotalUpdateCalls),
-            str.tostring(diagEnabledUpdateCalls),
-            str.tostring(diagLastBarFetchHits),
-            str.tostring(diagLastSubBars1D),
-            str.tostring(diagLastSubBars1W),
-            str.tostring(diagLastSubBars1M),
-            str.tostring(isBarReplay),
-            str.tostring(barstate.isrealtime)
-        )
 
     true
 
