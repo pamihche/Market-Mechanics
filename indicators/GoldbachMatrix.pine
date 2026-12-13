@@ -2,10 +2,11 @@
 // © PaMihChe
 
 //@version=6
-indicator("Goldbach Matrix", overlay = true, max_lines_count = 500, max_labels_count = 500, max_bars_back = 5000)
+indicator("Goldbach Matrix", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 200)
 
-import MihChe/HelperLibrary/1 as HelperLib
-import MihChe/AssetLibrary/1  as AssetLib
+import MihChe/HelperLibrary/1   as HelperLib
+import MihChe/AssetLibrary/1    as AssetLib
+import MihChe/GoldbachLibrary/1 as GoldbachLib
 
 
 //====================================================================
@@ -14,15 +15,18 @@ import MihChe/AssetLibrary/1  as AssetLib
 
 const string TIMEZONE_NEW_YORK = "America/New_York"
 
-const string GRP_ANCHORS    = "Dynamic Reference Anchors"
-const string GRP_HTF_LEVELS = "Weekly & Monthly Levels"
-const string GRP_SETTLEMENT = "Settlement Overrides"
+const string GRP_RANGE   = "Dealing Range & PO3"
+const string GRP_LEVELS  = "Goldbach Partitions & Levels"
+const string GRP_DISPLAY = "Labels & Diagnostics"
 
-const string TT_ENABLE   = "Master switch for AssetLibrary tracking, reference anchor drawings, and Pine Logs diagnostics."
-const string TT_MAX_DAYS = "Number of recent trading days retained and rendered on the chart."
-const string TT_ACTIVE   = "Selects which reference anchor is highlighted as the active dynamic equilibrium price."
-const string TT_OFFSET   = "Rightward offset (in bars) past the latest candle for active anchor lines and labels."
-const string TT_CUSTOM   = "Overrides the active settlement price with a manual level while preserving historical settlements."
+const string TT_ENABLE     = "Master switch for Goldbach Matrix calculations, partition drawings, and Pine Logs diagnostics."
+const string TT_RANGE_MODE = "Dynamic Anchor (EQ): Centers the 50% Equilibrium of the PO3 range on the selected Asset PriceAnchor.\nFixed Base-0 (ODR): Builds the mathematical Base-0 PO3 partition around current price."
+const string TT_ANCHOR     = "Reference price used as 50% Equilibrium when Dealing Range Mode is Dynamic Anchor (EQ)."
+const string TT_PO3        = "Auto (Weekly AWR) / Auto (Daily ADR) selects the closest power of 3 in log-space from AssetLibrary's 12w AWR or 20d ADR, or choose a fixed PO3 number."
+const string TT_SHIFT      = "Optional ±1/2 PO3 shift or Hidden Mid ((PO3 + Next) / 2) range expansion."
+const string TT_SCALE      = "Auto uses AssetLibrary's auto-detected instrument scale (1 for Indices/Metals/Energy/Crypto/Equities, 100 for DXY/JPY, 10000 for FX pips, 1000000 for 6J)."
+const string TT_CUSTOM     = "Overrides the active trading day's Previous Day Settlement while preserving historical daily settlements."
+const string TT_ALGO       = "Filters inner Core Goldbach levels between All Core Levels, Algo 1 (MMxM), or Algo 2 (Trending)."
 
 
 //====================================================================
@@ -31,203 +35,55 @@ const string TT_CUSTOM   = "Overrides the active settlement price with a manual 
 
 bool inEnableIndicator = input.bool(true, "Enable Goldbach Matrix", tooltip = TT_ENABLE)
 
-// 1. Dynamic Reference Anchors
-int                  inMaxTradingDays   = input.int(5,                                          "Trading Days History", minval = 1, maxval = 20, tooltip = TT_MAX_DAYS, group = GRP_ANCHORS, active = inEnableIndicator)
-AssetLib.PriceAnchor inActiveAnchor     = input.enum(AssetLib.PriceAnchor.PreviousDaySettlement, "Active Dynamic Anchor",                        tooltip = TT_ACTIVE,   group = GRP_ANCHORS, active = inEnableIndicator)
-int                  inRightOffsetBars  = input.int(3,                                          "Right Label Offset (Bars)", minval = 0, maxval = 30, tooltip = TT_OFFSET, group = GRP_ANCHORS, active = inEnableIndicator)
-bool                 inShowAnchorLabels = input.bool(true,                                      "Show Anchor Labels",                                                  group = GRP_ANCHORS, active = inEnableIndicator)
+// 1. Dealing Range & PO3
+GoldbachLib.DealingRangeMode   inRangeMode       = input.enum(GoldbachLib.DealingRangeMode.DynamicAnchor,   "Dealing Range Mode", tooltip = TT_RANGE_MODE, group = GRP_RANGE, active = inEnableIndicator)
+bool                           isDynamicMode     = ( inRangeMode == GoldbachLib.DealingRangeMode.DynamicAnchor )
+AssetLib.PriceAnchor           inPriceAnchor     = input.enum(AssetLib.PriceAnchor.PreviousDaySettlement,   "Dynamic Anchor",     tooltip = TT_ANCHOR,     group = GRP_RANGE, active = ( inEnableIndicator and isDynamicMode ))
+GoldbachLib.Po3SizeMode        inPo3Mode         = input.enum(GoldbachLib.Po3SizeMode.AutoWeekly,           "PO3 Range Size",     tooltip = TT_PO3,        group = GRP_RANGE, active = inEnableIndicator)
+GoldbachLib.PartitionShiftMode inShiftMode       = input.enum(GoldbachLib.PartitionShiftMode.None,          "Partition Shift",    tooltip = TT_SHIFT,      group = GRP_RANGE, active = inEnableIndicator)
+GoldbachLib.ScaleMode          inPriceScaleMode  = input.enum(GoldbachLib.ScaleMode.Auto,                   "Price Scale",        tooltip = TT_SCALE,      group = GRP_RANGE, active = inEnableIndicator)
+int                            inMaxPartitions   = input.int(2,                                             "Partitions History", minval = 1, maxval = 20, group = GRP_RANGE, active = ( inEnableIndicator and isDynamicMode ))
+bool                           inShowHistInner   = input.bool(false,                                        "Show Inner Levels on Past Partitions",        group = GRP_RANGE, active = ( inEnableIndicator and isDynamicMode and ( inMaxPartitions > 1 ) ))
 
-bool  inShowSettlement   = input.bool(true,       "Previous Day Settlement",  inline = "anchSettle", group = GRP_ANCHORS, active = inEnableIndicator)
-color inSettlementColor  = input.color(#F59E0BFF, "",                         inline = "anchSettle", group = GRP_ANCHORS, active = ( inEnableIndicator and inShowSettlement ))
+bool  inUseCustomSettlement   = input.bool(false, "Custom Settlement",               inline = "custSettle", group = GRP_RANGE, active = ( inEnableIndicator and isDynamicMode and ( inPriceAnchor == AssetLib.PriceAnchor.PreviousDaySettlement ) ))
+float inCustomSettlementPrice = input.float(0.0,  "",                  minval = 0.0, inline = "custSettle", group = GRP_RANGE, tooltip = TT_CUSTOM, active = ( inEnableIndicator and isDynamicMode and ( inPriceAnchor == AssetLib.PriceAnchor.PreviousDaySettlement ) and inUseCustomSettlement ))
 
-bool  inShowDayOpen      = input.bool(true,       "Day Open (18:00 ET)",      inline = "anchDayOp",  group = GRP_ANCHORS, active = inEnableIndicator)
-color inDayOpenColor     = input.color(#3B82F6FF, "",                         inline = "anchDayOp",  group = GRP_ANCHORS, active = ( inEnableIndicator and inShowDayOpen ))
+// 2. Goldbach Partitions & Levels
+GoldbachLib.AlgoFilterMode inAlgoMode = input.enum(GoldbachLib.AlgoFilterMode.AllCore, "Core Algo Filter", tooltip = TT_ALGO, group = GRP_LEVELS, active = inEnableIndicator)
 
-bool  inShowPrevDayClose  = input.bool(false,      "Previous Day Close",       inline = "anchPrevCl", group = GRP_ANCHORS, active = inEnableIndicator)
-color inPrevDayCloseColor = input.color(#94A3B8FF, "",                         inline = "anchPrevCl", group = GRP_ANCHORS, active = ( inEnableIndicator and inShowPrevDayClose ))
+bool                      inShowBoundaries    = input.bool(true,                             "Range Boundaries (0% / 100%)", inline = "bndRow", group = GRP_LEVELS, active = inEnableIndicator)
+color                     inBoundaryColor     = input.color(#2962FFFF,                       "",                             inline = "bndRow", group = GRP_LEVELS, active = ( inEnableIndicator and inShowBoundaries ))
+GoldbachLib.LineStyleType inBoundaryLineStyle = input.enum(GoldbachLib.LineStyleType.Solid,  "",                             inline = "bndRow", group = GRP_LEVELS, active = ( inEnableIndicator and inShowBoundaries ))
 
-bool  inShowRegularOpen  = input.bool(true,       "Regular Open (RTH)",       inline = "anchRthOp",  group = GRP_ANCHORS, active = inEnableIndicator)
-color inRegularOpenColor = input.color(#10B981FF, "",                         inline = "anchRthOp",  group = GRP_ANCHORS, active = ( inEnableIndicator and inShowRegularOpen ))
+bool                      inShowEquilibrium      = input.bool(true,                             "Equilibrium (50% EQ)", inline = "eqRow", group = GRP_LEVELS, active = inEnableIndicator)
+color                     inEquilibriumColor     = input.color(#F23645FF,                       "",                     inline = "eqRow", group = GRP_LEVELS, active = ( inEnableIndicator and inShowEquilibrium ))
+GoldbachLib.LineStyleType inEquilibriumLineStyle = input.enum(GoldbachLib.LineStyleType.Solid,  "",                     inline = "eqRow", group = GRP_LEVELS, active = ( inEnableIndicator and inShowEquilibrium ))
 
-bool  inShowRegularClose  = input.bool(false,      "Regular Close (RTH)",      inline = "anchRthCl",  group = GRP_ANCHORS, active = inEnableIndicator)
-color inRegularCloseColor = input.color(#EC4899FF, "",                         inline = "anchRthCl",  group = GRP_ANCHORS, active = ( inEnableIndicator and inShowRegularClose ))
+bool                      inShowCoreLevels    = input.bool(true,                             "Core Goldbach Levels", inline = "coreRow", group = GRP_LEVELS, active = inEnableIndicator)
+color                     inCoreColor         = input.color(#475569FF,                       "",                     inline = "coreRow", group = GRP_LEVELS, active = ( inEnableIndicator and inShowCoreLevels ))
+GoldbachLib.LineStyleType inCoreLineStyle     = input.enum(GoldbachLib.LineStyleType.Solid,  "",                     inline = "coreRow", group = GRP_LEVELS, active = ( inEnableIndicator and inShowCoreLevels ))
 
-// 2. Weekly & Monthly Levels
-bool  inShowWeekOpen       = input.bool(false,      "Week Open",                inline = "htfWkOp",    group = GRP_HTF_LEVELS, active = inEnableIndicator)
-color inWeekOpenColor      = input.color(#06B6D4FF, "",                         inline = "htfWkOp",    group = GRP_HTF_LEVELS, active = ( inEnableIndicator and inShowWeekOpen ))
+bool                      inShowNonGoldbach    = input.bool(true,                              "Non-Goldbach (23 / 35 / 65 / 77%)", inline = "ngbRow", group = GRP_LEVELS, active = inEnableIndicator)
+color                     inNonGoldbachColor   = input.color(#089981FF,                        "",                                  inline = "ngbRow", group = GRP_LEVELS, active = ( inEnableIndicator and inShowNonGoldbach ))
+GoldbachLib.LineStyleType inNonGoldbachStyle   = input.enum(GoldbachLib.LineStyleType.Dashed,  "",                                  inline = "ngbRow", group = GRP_LEVELS, active = ( inEnableIndicator and inShowNonGoldbach ))
 
-bool  inShowPrevWeekHl     = input.bool(false,      "Previous Week High / Low", inline = "htfPwHl",    group = GRP_HTF_LEVELS, active = inEnableIndicator)
-color inPrevWeekHlColor    = input.color(#0EA5E9FF, "",                         inline = "htfPwHl",    group = GRP_HTF_LEVELS, active = ( inEnableIndicator and inShowPrevWeekHl ))
+bool                      inShowErdLevels = input.bool(true,                              "External Delimiters (±11.1% ERD)", inline = "erdRow", group = GRP_LEVELS, active = inEnableIndicator)
+color                     inErdColor      = input.color(#FF9800FF,                        "",                                 inline = "erdRow", group = GRP_LEVELS, active = ( inEnableIndicator and inShowErdLevels ))
+GoldbachLib.LineStyleType inErdLineStyle  = input.enum(GoldbachLib.LineStyleType.Dashed,  "",                                 inline = "erdRow", group = GRP_LEVELS, active = ( inEnableIndicator and inShowErdLevels ))
 
-bool  inShowPrevWeekClose  = input.bool(false,      "Previous Week Close",      inline = "htfPwCl",    group = GRP_HTF_LEVELS, active = inEnableIndicator)
-color inPrevWeekCloseColor = input.color(#64748BFF, "",                         inline = "htfPwCl",    group = GRP_HTF_LEVELS, active = ( inEnableIndicator and inShowPrevWeekClose ))
+bool                      inShowCeLevels      = input.bool(false,                              "Consequent Encroachment (CE Midpoints)", group = GRP_LEVELS, active = inEnableIndicator)
+bool                      inShowInverseLevels = input.bool(false,                              "Inverse Goldbach Levels",                group = GRP_LEVELS, active = inEnableIndicator)
+bool                      inShowStdvLevels    = input.bool(false,                              "Standard Deviation PO3 Steps",           group = GRP_LEVELS, active = ( inEnableIndicator and isDynamicMode ))
+color                     inAuxiliaryColor    = input.color(#787B86CC,                         "Auxiliary Style (CE / INV / STDV)", inline = "auxRow", group = GRP_LEVELS, active = ( inEnableIndicator and ( inShowCeLevels or inShowInverseLevels or inShowStdvLevels ) ))
+GoldbachLib.LineStyleType inAuxiliaryStyle    = input.enum(GoldbachLib.LineStyleType.Dotted,   "",                                  inline = "auxRow", group = GRP_LEVELS, active = ( inEnableIndicator and ( inShowCeLevels or inShowInverseLevels or inShowStdvLevels ) ))
 
-bool  inShowMonthOpen      = input.bool(false,      "Month Open",               inline = "htfMoOp",    group = GRP_HTF_LEVELS, active = inEnableIndicator)
-color inMonthOpenColor     = input.color(#F97316FF, "",                         inline = "htfMoOp",    group = GRP_HTF_LEVELS, active = ( inEnableIndicator and inShowMonthOpen ))
+bool  inShowObZones = input.bool(true,       "Shade Order Block Zones (11–17% / 83–89%)", inline = "obZoneRow", group = GRP_LEVELS, active = inEnableIndicator)
+color inObZoneColor = input.color(#2962FF14, "",                                          inline = "obZoneRow", group = GRP_LEVELS, active = ( inEnableIndicator and inShowObZones ))
 
-bool  inShowPrevMonthHl    = input.bool(false,      "Previous Month High / Low", inline = "htfPmHl",   group = GRP_HTF_LEVELS, active = inEnableIndicator)
-color inPrevMonthHlColor   = input.color(#EA580CFF, "",                          inline = "htfPmHl",   group = GRP_HTF_LEVELS, active = ( inEnableIndicator and inShowPrevMonthHl ))
-
-bool  inShowPrevMonthClose  = input.bool(false,      "Previous Month Close",     inline = "htfPmCl",   group = GRP_HTF_LEVELS, active = inEnableIndicator)
-color inPrevMonthCloseColor = input.color(#78716CFF, "",                         inline = "htfPmCl",   group = GRP_HTF_LEVELS, active = ( inEnableIndicator and inShowPrevMonthClose ))
-
-// 3. Settlement Overrides
-bool  inUseCustomSettlement   = input.bool(false, "Custom Settlement",               inline = "custSettle", group = GRP_SETTLEMENT, active = inEnableIndicator)
-float inCustomSettlementPrice = input.float(0.0,  "",                  minval = 0.0, inline = "custSettle", group = GRP_SETTLEMENT, tooltip = TT_CUSTOM, active = ( inEnableIndicator and inUseCustomSettlement ))
-
-
-//====================================================================
-// DRAWING TYPES & HOLDER (MAP-BASED, ZERO ARRAYS, ZERO MAP.KEYS)
-//====================================================================
-
-type AnchorSegmentDrawings
-    line  SegmentLine  = na
-    label SegmentLabel = na
-
-
-type TradingDayDrawings
-    AnchorSegmentDrawings SettlementSegment       = na
-    AnchorSegmentDrawings DayOpenSegment          = na
-    AnchorSegmentDrawings PreviousDayCloseSegment = na
-    AnchorSegmentDrawings RegularOpenSegment      = na
-    AnchorSegmentDrawings RegularCloseSegment     = na
-
-
-type HigherTimeframeDrawings
-    AnchorSegmentDrawings WeekOpenSegment           = na
-    AnchorSegmentDrawings PreviousWeekHighSegment   = na
-    AnchorSegmentDrawings PreviousWeekLowSegment    = na
-    AnchorSegmentDrawings PreviousWeekCloseSegment  = na
-    AnchorSegmentDrawings MonthOpenSegment          = na
-    AnchorSegmentDrawings PreviousMonthHighSegment  = na
-    AnchorSegmentDrawings PreviousMonthLowSegment   = na
-    AnchorSegmentDrawings PreviousMonthCloseSegment = na
-
-
-type DrawingsHolder
-    map<int, TradingDayDrawings> MapDrawings = na
-    HigherTimeframeDrawings      HtfDrawings = na
-    int                          MaxSize     = 7
-
-
-method clearSegment(AnchorSegmentDrawings this) =>
-    if ( not( na(this.SegmentLine) ) )
-        this.SegmentLine.delete()
-        this.SegmentLine := na
-    if ( not( na(this.SegmentLabel) ) )
-        this.SegmentLabel.delete()
-        this.SegmentLabel := na
-    true
-
-
-method renderSegment(AnchorSegmentDrawings this, bool isVisible, int startTime, int endTime, float priceLevel, color lineColor, string lineStyle, int lineWidth, bool showLabel, string labelTitle, int minSafeTimestamp) =>
-    bool hasValidCoordinates = ( isVisible and not( na(startTime) ) and not( na(endTime) ) and not( na(priceLevel) ) and ( endTime >= minSafeTimestamp ) )
-    if ( not( hasValidCoordinates ) )
-        this.clearSegment()
-    else
-        int clampedStartTime = math.max(startTime, minSafeTimestamp)
-        int clampedEndTime   = math.max(clampedStartTime, endTime)
-
-        if ( na(this.SegmentLine) )
-            this.SegmentLine := line.new(clampedStartTime, priceLevel, clampedEndTime, priceLevel, xloc = xloc.bar_time, color = lineColor, style = lineStyle, width = lineWidth)
-        else
-            this.SegmentLine.set_xy1(clampedStartTime, priceLevel)
-            this.SegmentLine.set_xy2(clampedEndTime,   priceLevel)
-            this.SegmentLine.set_color(lineColor)
-            this.SegmentLine.set_style(lineStyle)
-            this.SegmentLine.set_width(lineWidth)
-
-        if ( showLabel )
-            string formattedLabelText = labelTitle + "  " + str.tostring(priceLevel, format.mintick)
-            if ( na(this.SegmentLabel) )
-                this.SegmentLabel := label.new(clampedEndTime, priceLevel, formattedLabelText, xloc = xloc.bar_time, style = label.style_label_left, color = color(na), textcolor = lineColor, size = size.small)
-            else
-                this.SegmentLabel.set_xy(clampedEndTime, priceLevel)
-                this.SegmentLabel.set_text(formattedLabelText)
-                this.SegmentLabel.set_textcolor(lineColor)
-        else if ( not( na(this.SegmentLabel) ) )
-            this.SegmentLabel.delete()
-            this.SegmentLabel := na
-    true
-
-
-method terminateSegmentAt(AnchorSegmentDrawings this, int newEndTime) =>
-    if ( not( na(this.SegmentLine) ) and not( na(newEndTime) ) )
-        this.SegmentLine.set_x2(newEndTime)
-        if ( not( na(this.SegmentLabel) ) )
-            this.SegmentLabel.delete()
-            this.SegmentLabel := na
-    true
-
-
-method deleteAll(TradingDayDrawings this) =>
-    this.SettlementSegment.clearSegment()
-    this.DayOpenSegment.clearSegment()
-    this.PreviousDayCloseSegment.clearSegment()
-    this.RegularOpenSegment.clearSegment()
-    this.RegularCloseSegment.clearSegment()
-    true
-
-
-method deleteAll(HigherTimeframeDrawings this) =>
-    this.WeekOpenSegment.clearSegment()
-    this.PreviousWeekHighSegment.clearSegment()
-    this.PreviousWeekLowSegment.clearSegment()
-    this.PreviousWeekCloseSegment.clearSegment()
-    this.MonthOpenSegment.clearSegment()
-    this.PreviousMonthHighSegment.clearSegment()
-    this.PreviousMonthLowSegment.clearSegment()
-    this.PreviousMonthCloseSegment.clearSegment()
-    true
-
-
-createTradingDayDrawings() =>
-    TradingDayDrawings.new(
-        SettlementSegment       = AnchorSegmentDrawings.new(),
-        DayOpenSegment          = AnchorSegmentDrawings.new(),
-        PreviousDayCloseSegment = AnchorSegmentDrawings.new(),
-        RegularOpenSegment      = AnchorSegmentDrawings.new(),
-        RegularCloseSegment     = AnchorSegmentDrawings.new()
-    )
-
-
-createHigherTimeframeDrawings() =>
-    HigherTimeframeDrawings.new(
-        WeekOpenSegment           = AnchorSegmentDrawings.new(),
-        PreviousWeekHighSegment   = AnchorSegmentDrawings.new(),
-        PreviousWeekLowSegment    = AnchorSegmentDrawings.new(),
-        PreviousWeekCloseSegment  = AnchorSegmentDrawings.new(),
-        MonthOpenSegment          = AnchorSegmentDrawings.new(),
-        PreviousMonthHighSegment  = AnchorSegmentDrawings.new(),
-        PreviousMonthLowSegment   = AnchorSegmentDrawings.new(),
-        PreviousMonthCloseSegment = AnchorSegmentDrawings.new()
-    )
-
-
-method clearAllDrawings(DrawingsHolder this) =>
-    for [_, dayDrawings] in this.MapDrawings
-        dayDrawings.deleteAll()
-    this.MapDrawings.clear()
-    this.HtfDrawings.deleteAll()
-    true
-
-
-method enforceMaxSize(DrawingsHolder this) =>
-    while ( this.MapDrawings.size() > this.MaxSize )
-        for [oldestDayKey, oldestDrawings] in this.MapDrawings
-            oldestDrawings.deleteAll()
-            this.MapDrawings.remove(oldestDayKey)
-            break
-    true
-
-
-method getOrCreateDayDrawings(DrawingsHolder this, int tradingDayKey) =>
-    TradingDayDrawings dayDrawings = this.MapDrawings.get(tradingDayKey)
-    if ( na(dayDrawings) )
-        dayDrawings := createTradingDayDrawings()
-        this.MapDrawings.put(tradingDayKey, dayDrawings)
-        this.enforceMaxSize()
-    dayDrawings
+// 3. Labels & Diagnostics
+bool inShowLabels       = input.bool(true, "Show Right-Edge Labels", inline = "lblRow", group = GRP_DISPLAY, active = inEnableIndicator)
+int  inRightOffsetBars  = input.int(3,     "", minval = 0, maxval = 30, inline = "lblRow", group = GRP_DISPLAY, active = ( inEnableIndicator and inShowLabels ))
+bool inEnablePineLogs   = input.bool(true, "Enable Pine Logs Summary",                  group = GRP_DISPLAY, active = inEnableIndicator)
 
 
 //====================================================================
@@ -242,252 +98,126 @@ formatNewYorkTimestamp(int unixTimestamp) =>
     na(unixTimestamp) ? "na" : str.format_time(unixTimestamp, "MM/dd HH:mm", TIMEZONE_NEW_YORK)
 
 
-formatTradingDayDate(int tradingDayTimestamp) =>
-    na(tradingDayTimestamp) ? "na" : str.format_time(tradingDayTimestamp, "yyyy-MM-dd", "UTC")
+//====================================================================
+// 1. ASSET, PARTITIONS & DRAWINGS INITIALIZATION
+//====================================================================
 
+var int RequiredTradingDays = math.min(20, math.max(2, inMaxPartitions + 1))
 
-formatTradingMonthDate(int tradingMonthTimestamp) =>
-    na(tradingMonthTimestamp) ? "na" : str.format_time(tradingMonthTimestamp, "yyyy-MM", "UTC")
-
-
-formatPriceWithTime(float priceValue, int unixTimestamp) =>
-    na(priceValue) ? "na" : ( str.tostring(priceValue, format.mintick) + " @" + formatNewYorkTimestamp(unixTimestamp) )
+var AssetLib.Asset               Asset            = AssetLib.getAssetInstance(maxTradingDays = RequiredTradingDays)
+var GoldbachLib.Settings         LevelSettings    = GoldbachLib.getSettingsInstance()
+var GoldbachLib.PartitionsHolder Partitions       = GoldbachLib.getPartitionsHolderInstance(maxPartitions = inMaxPartitions)
+var GoldbachLib.DrawingsHolder   GoldbachDrawings = GoldbachLib.getDrawingsHolderInstance(maxPartitions = inMaxPartitions)
 
 
 //====================================================================
-// 1. SINGLE ASSET & DRAWINGS INITIALIZATION
-//====================================================================
-
-var AssetLib.Asset Asset = AssetLib.getAssetInstance(maxTradingDays = inMaxTradingDays)
-
-var DrawingsHolder ChartDrawings = DrawingsHolder.new(
-    MapDrawings = map.new<int, TradingDayDrawings>(),
-    HtfDrawings = createHigherTimeframeDrawings(),
-    MaxSize     = ( math.max(1, inMaxTradingDays) + 2 )
-)
-
-
-//====================================================================
-// 2. ASSET UPDATE & CHART RENDERING
+// 2. ASSET UPDATE & GOLDBACH PARTITIONS SYNCHRONIZATION
 //====================================================================
 
 plot(close, display = display.none)
 
-var int    ChartTimeFrameMilliseconds = ( math.max(60, nz(timeframe.in_seconds(), 86400)) * 1000 )
-var int    BaseCalendarLookbackDays   = ( inMaxTradingDays + ( int(inMaxTradingDays / 5) * 2 ) + 3 )
-var int    CalendarLookbackDays       = timeframe.isweekly ? math.max(BaseCalendarLookbackDays, 120) : ( timeframe.ismonthly ? math.max(BaseCalendarLookbackDays, 400) : BaseCalendarLookbackDays )
-varip bool IsInLookbackWindow         = false
+var int    BaseCalendarLookbackDays = ( ( RequiredTradingDays + 2 ) + ( int(( RequiredTradingDays + 2 ) / 5) * 2 ) + 3 )
+var int    CalendarLookbackDays     = timeframe.isweekly ? math.max(BaseCalendarLookbackDays, 120) : ( timeframe.ismonthly ? math.max(BaseCalendarLookbackDays, 400) : BaseCalendarLookbackDays )
+varip bool IsInLookbackWindow       = false
 if ( inEnableIndicator and not( IsInLookbackWindow ) and barstate.isnew )
     IsInLookbackWindow := HelperLib.isBarInLookBackWindow("D", CalendarLookbackDays)
 
 Asset.update(
     isEnabled             = ( inEnableIndicator and IsInLookbackWindow ),
-    hasCustomSettlement   = inUseCustomSettlement,
+    hasCustomSettlement   = ( isDynamicMode and ( inPriceAnchor == AssetLib.PriceAnchor.PreviousDaySettlement ) and inUseCustomSettlement ),
     customSettlementPrice = inCustomSettlementPrice
 )
 
 if ( barstate.islast )
     if ( not( inEnableIndicator ) )
-        ChartDrawings.clearAllDrawings()
+        Partitions.clear()
+        GoldbachDrawings.clearAllDrawings()
     else
-        int minSafeBarOffset = math.min(bar_index, 4800)
-        int minSafeTimestamp = nz(time[minSafeBarOffset], time)
-        int chartRightTime   = ( time + ( inRightOffsetBars * ChartTimeFrameMilliseconds ) )
+        LevelSettings.RangeMode                        := inRangeMode
+        LevelSettings.Anchor                           := inPriceAnchor
+        LevelSettings.Po3Mode                          := inPo3Mode
+        LevelSettings.ShiftMode                        := inShiftMode
+        LevelSettings.PriceScaleMode                   := inPriceScaleMode
+        LevelSettings.MaxPartitions                    := inMaxPartitions
+        LevelSettings.ShowHistoricalInnerLevels        := inShowHistInner
+        LevelSettings.AlgoMode                         := inAlgoMode
+        LevelSettings.ShowRangeBoundaries              := inShowBoundaries
+        LevelSettings.ShowEquilibrium                  := inShowEquilibrium
+        LevelSettings.ShowCoreLevels                   := inShowCoreLevels
+        LevelSettings.ShowNonGoldbachLevels            := inShowNonGoldbach
+        LevelSettings.ShowErdLevels                    := inShowErdLevels
+        LevelSettings.ShowConsequentEncroachmentLevels := inShowCeLevels
+        LevelSettings.ShowInverseLevels                := inShowInverseLevels
+        LevelSettings.ShowStandardDeviationLevels      := inShowStdvLevels
+        LevelSettings.ShowOrderBlockZones              := inShowObZones
+        LevelSettings.BoundaryColor                    := inBoundaryColor
+        LevelSettings.BoundaryLineStyle                := inBoundaryLineStyle
+        LevelSettings.EquilibriumColor                 := inEquilibriumColor
+        LevelSettings.EquilibriumLineStyle             := inEquilibriumLineStyle
+        LevelSettings.CoreLevelColor                   := inCoreColor
+        LevelSettings.CoreLevelLineStyle               := inCoreLineStyle
+        LevelSettings.NonGoldbachColor                 := inNonGoldbachColor
+        LevelSettings.NonGoldbachLineStyle             := inNonGoldbachStyle
+        LevelSettings.ErdColor                         := inErdColor
+        LevelSettings.ErdLineStyle                     := inErdLineStyle
+        LevelSettings.AuxiliaryLevelColor              := inAuxiliaryColor
+        LevelSettings.AuxiliaryLevelLineStyle          := inAuxiliaryStyle
+        LevelSettings.OrderBlockZoneColor              := inObZoneColor
+        LevelSettings.ShowLabels                       := inShowLabels
+        LevelSettings.RightOffsetBars                  := inRightOffsetBars
 
-        int totalStoredDays  = Asset.TradingDaysHolderInfo.MapTradingDaysInfo.size()
-        int firstRenderedIdx = math.max(0, totalStoredDays - inMaxTradingDays)
-        int dayIterationIdx  = 0
-
-        TradingDayDrawings previousRenderedDrawings = na
-
-        bool isSettlementPrimary   = ( inActiveAnchor == AssetLib.PriceAnchor.PreviousDaySettlement )
-        bool isDayOpenPrimary      = ( inActiveAnchor == AssetLib.PriceAnchor.DayOpen )
-        bool isPrevClosePrimary    = ( inActiveAnchor == AssetLib.PriceAnchor.PreviousDayClose )
-        bool isRegularOpenPrimary  = ( inActiveAnchor == AssetLib.PriceAnchor.RegularOpen )
-        bool isRegularClosePrimary = ( inActiveAnchor == AssetLib.PriceAnchor.RegularClose )
-        bool isWeekOpenPrimary     = ( inActiveAnchor == AssetLib.PriceAnchor.WeekOpen )
-        bool isMonthOpenPrimary    = ( inActiveAnchor == AssetLib.PriceAnchor.MonthOpen )
-
-        for [dayKey, dayInfo] in Asset.TradingDaysHolderInfo.MapTradingDaysInfo
-            TradingDayDrawings dayDrawings = ChartDrawings.getOrCreateDayDrawings(dayKey)
-            bool               shouldShow  = ( dayIterationIdx >= firstRenderedIdx )
-
-            if ( not( shouldShow ) )
-                // Keep prior day's RTH anchors ready to bridge into the first visible day until today's RTH Open / RTH Close lock in
-                bool isImmediatePriorDay = ( dayIterationIdx == ( firstRenderedIdx - 1 ) )
-                if ( isImmediatePriorDay )
-                    dayDrawings.SettlementSegment.clearSegment()
-                    dayDrawings.DayOpenSegment.clearSegment()
-                    dayDrawings.PreviousDayCloseSegment.clearSegment()
-                    dayDrawings.RegularOpenSegment.renderSegment(inShowRegularOpen, dayInfo.RegularOpenTime, chartRightTime, dayInfo.RegularOpenPrice, inRegularOpenColor, isRegularOpenPrimary ? line.style_solid : line.style_dashed, isRegularOpenPrimary ? 2 : 1, inShowAnchorLabels, "RTH OPEN", minSafeTimestamp)
-                    dayDrawings.RegularCloseSegment.renderSegment(inShowRegularClose, dayInfo.RegularCloseTime, chartRightTime, dayInfo.RegularClosePrice, inRegularCloseColor, isRegularClosePrimary ? line.style_solid : line.style_dotted, isRegularClosePrimary ? 2 : 1, inShowAnchorLabels, "RTH CLOSE", minSafeTimestamp)
-                    previousRenderedDrawings := dayDrawings
-                else
-                    dayDrawings.deleteAll()
-            else
-                // Terminate prior day's continuous anchor segments cleanly at today's corresponding anchor timestamp
-                if ( not( na(previousRenderedDrawings) ) )
-                    if ( not( na(dayInfo.OpenTime) ) )
-                        previousRenderedDrawings.SettlementSegment.terminateSegmentAt(dayInfo.OpenTime)
-                        previousRenderedDrawings.DayOpenSegment.terminateSegmentAt(dayInfo.OpenTime)
-                    if ( not( na(dayInfo.PreviousCloseTime) ) )
-                        previousRenderedDrawings.PreviousDayCloseSegment.terminateSegmentAt(dayInfo.PreviousCloseTime)
-                    else if ( not( na(dayInfo.OpenTime) ) )
-                        previousRenderedDrawings.PreviousDayCloseSegment.terminateSegmentAt(dayInfo.OpenTime)
-                    if ( not( na(dayInfo.RegularOpenTime) ) )
-                        previousRenderedDrawings.RegularOpenSegment.terminateSegmentAt(dayInfo.RegularOpenTime)
-                    if ( not( na(dayInfo.RegularCloseTime) ) )
-                        previousRenderedDrawings.RegularCloseSegment.terminateSegmentAt(dayInfo.RegularCloseTime)
-
-                dayDrawings.SettlementSegment.renderSegment(inShowSettlement, dayInfo.OpenTime, chartRightTime, dayInfo.PreviousSettlementPrice, inSettlementColor, isSettlementPrimary ? line.style_solid : line.style_dashed, isSettlementPrimary ? 2 : 1, inShowAnchorLabels, "PREV SETTLE", minSafeTimestamp)
-                dayDrawings.DayOpenSegment.renderSegment(inShowDayOpen, dayInfo.OpenTime, chartRightTime, dayInfo.OpenPrice, inDayOpenColor, isDayOpenPrimary ? line.style_solid : line.style_dotted, isDayOpenPrimary ? 2 : 1, inShowAnchorLabels, "18:00 OPEN", minSafeTimestamp)
-                dayDrawings.PreviousDayCloseSegment.renderSegment(inShowPrevDayClose, dayInfo.PreviousCloseTime, chartRightTime, dayInfo.PreviousClosePrice, inPrevDayCloseColor, isPrevClosePrimary ? line.style_solid : line.style_dotted, isPrevClosePrimary ? 2 : 1, inShowAnchorLabels, "PREV CLOSE", minSafeTimestamp)
-                dayDrawings.RegularOpenSegment.renderSegment(inShowRegularOpen, dayInfo.RegularOpenTime, chartRightTime, dayInfo.RegularOpenPrice, inRegularOpenColor, isRegularOpenPrimary ? line.style_solid : line.style_dashed, isRegularOpenPrimary ? 2 : 1, inShowAnchorLabels, "RTH OPEN", minSafeTimestamp)
-                dayDrawings.RegularCloseSegment.renderSegment(inShowRegularClose, dayInfo.RegularCloseTime, chartRightTime, dayInfo.RegularClosePrice, inRegularCloseColor, isRegularClosePrimary ? line.style_solid : line.style_dotted, isRegularClosePrimary ? 2 : 1, inShowAnchorLabels, "RTH CLOSE", minSafeTimestamp)
-
-                previousRenderedDrawings := dayDrawings
-
-            dayIterationIdx += 1
-
-        // Render Optional Weekly & Monthly Levels
-        HigherTimeframeDrawings   htfDrawings   = ChartDrawings.HtfDrawings
-        AssetLib.TradingWeekInfo  currentWeek   = Asset.CurrentTradingWeekInfo
-        AssetLib.TradingWeekInfo  previousWeek  = Asset.PreviousTradingWeekInfo
-        AssetLib.TradingMonthInfo currentMonth  = Asset.CurrentTradingMonthInfo
-        AssetLib.TradingMonthInfo previousMonth = Asset.PreviousTradingMonthInfo
-
-        bool showWeekOpen  = ( inShowWeekOpen  or isWeekOpenPrimary )
-        bool showMonthOpen = ( inShowMonthOpen or isMonthOpenPrimary )
-
-        htfDrawings.WeekOpenSegment.renderSegment(showWeekOpen and not( na(currentWeek) ), not( na(currentWeek) ) ? currentWeek.OpenTime : int(na), chartRightTime, not( na(currentWeek) ) ? currentWeek.OpenPrice : float(na), inWeekOpenColor, isWeekOpenPrimary ? line.style_solid : line.style_dashed, isWeekOpenPrimary ? 2 : 1, inShowAnchorLabels, "WEEK OPEN", minSafeTimestamp)
-        htfDrawings.PreviousWeekHighSegment.renderSegment(inShowPrevWeekHl and not( na(previousWeek) ), not( na(previousWeek) ) ? previousWeek.HighTime : int(na), chartRightTime, not( na(previousWeek) ) ? previousWeek.HighPrice : float(na), inPrevWeekHlColor, line.style_dashed, 1, inShowAnchorLabels, "PWH", minSafeTimestamp)
-        htfDrawings.PreviousWeekLowSegment.renderSegment(inShowPrevWeekHl and not( na(previousWeek) ), not( na(previousWeek) ) ? previousWeek.LowTime : int(na), chartRightTime, not( na(previousWeek) ) ? previousWeek.LowPrice : float(na), inPrevWeekHlColor, line.style_dashed, 1, inShowAnchorLabels, "PWL", minSafeTimestamp)
-        htfDrawings.PreviousWeekCloseSegment.renderSegment(inShowPrevWeekClose and not( na(currentWeek) ), not( na(currentWeek) ) ? currentWeek.PreviousCloseTime : int(na), chartRightTime, not( na(currentWeek) ) ? currentWeek.PreviousClosePrice : float(na), inPrevWeekCloseColor, line.style_dotted, 1, inShowAnchorLabels, "PWC", minSafeTimestamp)
-
-        htfDrawings.MonthOpenSegment.renderSegment(showMonthOpen and not( na(currentMonth) ), not( na(currentMonth) ) ? currentMonth.OpenTime : int(na), chartRightTime, not( na(currentMonth) ) ? currentMonth.OpenPrice : float(na), inMonthOpenColor, isMonthOpenPrimary ? line.style_solid : line.style_dashed, isMonthOpenPrimary ? 2 : 1, inShowAnchorLabels, "MONTH OPEN", minSafeTimestamp)
-        htfDrawings.PreviousMonthHighSegment.renderSegment(inShowPrevMonthHl and not( na(previousMonth) ), not( na(previousMonth) ) ? previousMonth.HighTime : int(na), chartRightTime, not( na(previousMonth) ) ? previousMonth.HighPrice : float(na), inPrevMonthHlColor, line.style_dashed, 1, inShowAnchorLabels, "PMH", minSafeTimestamp)
-        htfDrawings.PreviousMonthLowSegment.renderSegment(inShowPrevMonthHl and not( na(previousMonth) ), not( na(previousMonth) ) ? previousMonth.LowTime : int(na), chartRightTime, not( na(previousMonth) ) ? previousMonth.LowPrice : float(na), inPrevMonthHlColor, line.style_dashed, 1, inShowAnchorLabels, "PML", minSafeTimestamp)
-        htfDrawings.PreviousMonthCloseSegment.renderSegment(inShowPrevMonthClose and not( na(currentMonth) ), not( na(currentMonth) ) ? currentMonth.PreviousCloseTime : int(na), chartRightTime, not( na(currentMonth) ) ? currentMonth.PreviousClosePrice : float(na), inPrevMonthCloseColor, line.style_dotted, 1, inShowAnchorLabels, "PMC", minSafeTimestamp)
+        Partitions.update(Asset, LevelSettings, close)
+        GoldbachDrawings.synchronizeDrawings(Partitions, LevelSettings)
 
 
 //====================================================================
 // 3. DIAGNOSTIC LOGS (ONCE PER LAST BAR)
 //====================================================================
 
-if ( inEnableIndicator and barstate.islast )
+if ( inEnableIndicator and inEnablePineLogs and barstate.islast )
     var int lastLoggedBarIndex = -1
     if ( lastLoggedBarIndex != bar_index )
         lastLoggedBarIndex := bar_index
 
-        int    settlementMinute   = Asset.Class.getSettlementMinuteOfDay()
-        int    regularCloseMinute = Asset.Class.getRegularCloseMinuteOfDay()
-        string settlementCutEt    = str.tostring(int(settlementMinute / 60))   + ":" + str.format("{0,number,00}", settlementMinute % 60)   + " ET"
-        string regularCloseCutEt  = str.tostring(int(regularCloseMinute / 60)) + ":" + str.format("{0,number,00}", regularCloseMinute % 60) + " ET"
+        GoldbachLib.Po3Hierarchy hierarchy       = Partitions.Hierarchy
+        GoldbachLib.Partition    activePartition = Partitions.ActivePartition
 
-        log.info("========== [ASSET SUMMARY] ==========")
-        log.info("{0}:{1} ({2}) | Class={3} | MinTick={4} | PriceScale={5} | Session={6} [{7}] | SettleCut={8} | RthCloseCut={9}",
+        log.info("========== [GOLDBACH MATRIX SUMMARY] ==========")
+        log.info("{0}:{1} | Mode={2} | Anchor={3} | PO3Mode={4} | Shift={5} | Scale={6}",
             Asset.Exchange,
             Asset.Symbol,
-            Asset.InstrumentType,
-            Asset.getClassName(),
-            str.tostring(Asset.MinTick),
-            str.tostring(Asset.PriceScale),
-            str.tostring(Asset.getCurrentMarketSession()),
-            str.substring(Asset.Class.getRegularSessionNewYork(), 0, 9),
-            settlementCutEt,
-            regularCloseCutEt
-        )
-        log.info("ActiveAnchor ({0})={1} | CurrentSettlement={2} | ADR(20)={3} | AWR(12)={4} | StoredDays={5}",
-            str.tostring(inActiveAnchor),
-            formatPriceValue(Asset.getActiveAnchorPrice(inActiveAnchor)),
-            formatPriceValue(Asset.getCurrentSettlementPrice()),
-            formatPriceValue(Asset.AverageDailyRange),
-            formatPriceValue(Asset.AverageWeeklyRange),
-            str.tostring(Asset.TradingDaysHolderInfo.MapTradingDaysInfo.size())
+            str.tostring(inRangeMode),
+            str.tostring(inPriceAnchor),
+            str.tostring(inPo3Mode),
+            str.tostring(inShiftMode),
+            str.tostring( not( na(hierarchy) ) ? hierarchy.PriceScale : Asset.PriceScale )
         )
 
-        AssetLib.TradingWeekInfo prevWeek = Asset.PreviousTradingWeekInfo
-        AssetLib.TradingWeekInfo currWeek = Asset.CurrentTradingWeekInfo
-        log.info("========== [TRADING WEEK INFO] ==========")
-        if ( not( na(prevWeek) ) )
-            log.info("   PREV WEEK [{0} | {1}-W{2}] Open={3} | High={4} | Low={5} | Close={6} | PrevClose={7} | Range={8} | EQ={9}",
-                formatTradingDayDate(prevWeek.TradingWeekTimestamp),
-                str.tostring(prevWeek.Year),
-                str.tostring(prevWeek.WeekOfYear),
-                formatPriceWithTime(prevWeek.OpenPrice,          prevWeek.OpenTime),
-                formatPriceWithTime(prevWeek.HighPrice,          prevWeek.HighTime),
-                formatPriceWithTime(prevWeek.LowPrice,           prevWeek.LowTime),
-                formatPriceWithTime(prevWeek.ClosePrice,         prevWeek.CloseTime),
-                formatPriceWithTime(prevWeek.PreviousClosePrice, prevWeek.PreviousCloseTime),
-                formatPriceValue(prevWeek.getRangeSpan()),
-                formatPriceValue(prevWeek.getEquilibriumPrice())
+        if ( not( na(hierarchy) ) )
+            log.info("PO3 Hierarchy: 3^{0} = {1} | EffectivePO3={2} | SpanInPrice={3} | SubSteps=[{4}, {5}, {6}, {7}] | ADR(20)={8} | AWR(12)={9}",
+                str.tostring(hierarchy.PowerExponent),
+                str.tostring(int(hierarchy.BasePo3Number)),
+                str.tostring(hierarchy.EffectivePo3),
+                formatPriceValue(hierarchy.RangeSpanInPrice),
+                str.tostring(int(hierarchy.OneStepLowerPo3)),
+                str.tostring(int(hierarchy.TwoStepsLowerPo3)),
+                str.tostring(int(hierarchy.ThreeStepsLowerPo3)),
+                str.tostring(int(hierarchy.FourStepsLowerPo3)),
+                formatPriceValue(Asset.AverageDailyRange),
+                formatPriceValue(Asset.AverageWeeklyRange)
             )
-        else
-            log.info("   PREV WEEK: na")
 
-        if ( not( na(currWeek) ) )
-            log.info("   CURR WEEK [{0} | {1}-W{2}] Open={3} | High={4} | Low={5} | Close={6} | PrevClose={7} | Range={8} | EQ={9}",
-                formatTradingDayDate(currWeek.TradingWeekTimestamp),
-                str.tostring(currWeek.Year),
-                str.tostring(currWeek.WeekOfYear),
-                formatPriceWithTime(currWeek.OpenPrice,          currWeek.OpenTime),
-                formatPriceWithTime(currWeek.HighPrice,          currWeek.HighTime),
-                formatPriceWithTime(currWeek.LowPrice,           currWeek.LowTime),
-                formatPriceWithTime(currWeek.ClosePrice,         currWeek.CloseTime),
-                formatPriceWithTime(currWeek.PreviousClosePrice, currWeek.PreviousCloseTime),
-                formatPriceValue(currWeek.getRangeSpan()),
-                formatPriceValue(currWeek.getEquilibriumPrice())
+        if ( not( na(activePartition) ) )
+            GoldbachLib.Level nearestLevel = activePartition.getNearestLevel(close)
+            string nearestTag              = not( na(nearestLevel) ) ? ( nearestLevel.Tag + " (" + formatPriceValue(nearestLevel.Price) + ")" ) : "na"
+            log.info("Active Partition [{0} -> {1}]: Low={2} | EQ={3} | High={4} | Span={5} | Levels={6} | StoredPartitions={7} | Nearest={8}",
+                formatNewYorkTimestamp(activePartition.StartTime),
+                formatNewYorkTimestamp(activePartition.EndTime),
+                formatPriceValue(activePartition.LowPrice),
+                formatPriceValue(activePartition.EquilibriumPrice),
+                formatPriceValue(activePartition.HighPrice),
+                formatPriceValue(activePartition.RangeSpan),
+                str.tostring(activePartition.MapLevels.size()),
+                str.tostring(Partitions.MapPartitions.size()),
+                nearestTag
             )
-        else
-            log.info("   CURR WEEK: na")
-
-        AssetLib.TradingMonthInfo prevMonth = Asset.PreviousTradingMonthInfo
-        AssetLib.TradingMonthInfo currMonth = Asset.CurrentTradingMonthInfo
-        log.info("========== [TRADING MONTH INFO] ==========")
-        if ( not( na(prevMonth) ) )
-            log.info("   PREV MONTH [{0}] Open={1} | High={2} | Low={3} | Close={4} | PrevClose={5} | Range={6} | EQ={7}",
-                formatTradingMonthDate(prevMonth.TradingMonthTimestamp),
-                formatPriceWithTime(prevMonth.OpenPrice,          prevMonth.OpenTime),
-                formatPriceWithTime(prevMonth.HighPrice,          prevMonth.HighTime),
-                formatPriceWithTime(prevMonth.LowPrice,           prevMonth.LowTime),
-                formatPriceWithTime(prevMonth.ClosePrice,         prevMonth.CloseTime),
-                formatPriceWithTime(prevMonth.PreviousClosePrice, prevMonth.PreviousCloseTime),
-                formatPriceValue(prevMonth.getRangeSpan()),
-                formatPriceValue(prevMonth.getEquilibriumPrice())
-            )
-        else
-            log.info("   PREV MONTH: na")
-
-        if ( not( na(currMonth) ) )
-            log.info("   CURR MONTH [{0}] Open={1} | High={2} | Low={3} | Close={4} | PrevClose={5} | Range={6} | EQ={7}",
-                formatTradingMonthDate(currMonth.TradingMonthTimestamp),
-                formatPriceWithTime(currMonth.OpenPrice,          currMonth.OpenTime),
-                formatPriceWithTime(currMonth.HighPrice,          currMonth.HighTime),
-                formatPriceWithTime(currMonth.LowPrice,           currMonth.LowTime),
-                formatPriceWithTime(currMonth.ClosePrice,         currMonth.CloseTime),
-                formatPriceWithTime(currMonth.PreviousClosePrice, currMonth.PreviousCloseTime),
-                formatPriceValue(currMonth.getRangeSpan()),
-                formatPriceValue(currMonth.getEquilibriumPrice())
-            )
-        else
-            log.info("   CURR MONTH: na")
-
-        log.info("========== [STORED TRADING DAYS ({0})] ==========", str.tostring(Asset.TradingDaysHolderInfo.MapTradingDaysInfo.size()))
-        int loggedDayNumber = 1
-        for [dayKey, dayInfo] in Asset.TradingDaysHolderInfo.MapTradingDaysInfo
-            log.info("   #{0} [{1}] Bars={2}{3} | DayOpen={4} | PrevClose={5} | RthOpen={6} | RthClose={7} | PrevSettle={8} | DaySettle={9} | High={10} | Low={11} | Close={12}",
-                str.tostring(loggedDayNumber),
-                formatTradingDayDate(dayKey),
-                str.tostring(dayInfo.BarCount),
-                dayInfo.IsHolidayCarryover ? " [HOLIDAY-HOLD]" : "",
-                formatPriceWithTime(dayInfo.OpenPrice,          dayInfo.OpenTime),
-                formatPriceWithTime(dayInfo.PreviousClosePrice, dayInfo.PreviousCloseTime),
-                formatPriceWithTime(dayInfo.RegularOpenPrice,   dayInfo.RegularOpenTime),
-                formatPriceWithTime(dayInfo.RegularClosePrice,  dayInfo.RegularCloseTime),
-                formatPriceValue(dayInfo.PreviousSettlementPrice),
-                formatPriceWithTime(dayInfo.OfficialSettlementPrice, dayInfo.SettlementTime),
-                formatPriceWithTime(dayInfo.HighPrice,          dayInfo.HighTime),
-                formatPriceWithTime(dayInfo.LowPrice,           dayInfo.LowTime),
-                formatPriceWithTime(dayInfo.ClosePrice,         dayInfo.CloseTime)
-            )
-            loggedDayNumber += 1
