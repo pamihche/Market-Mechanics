@@ -140,6 +140,7 @@ export type TradingDayInfo
     varip float RegularClosePrice       = na
     varip int   SettlementTime          = na
     varip float OfficialSettlementPrice = na
+    varip int   PreviousSettlementTime  = na
     varip float PreviousSettlementPrice = na
     varip int   CloseTime               = na
     varip float ClosePrice              = na
@@ -202,8 +203,6 @@ export type Asset
     float                       MinTick                  = 0.25
     float                       PriceScale               = 1.0
     varip bool                  IsInRegularSession       = false
-    varip float                 AverageDailyRange        = na
-    varip float                 AverageWeeklyRange       = na
     varip TradingDaysHolderInfo TradingDaysHolderInfo    = na
     varip TradingWeekInfo       PreviousTradingWeekInfo  = na
     varip TradingWeekInfo       CurrentTradingWeekInfo   = na
@@ -369,12 +368,16 @@ export method getAnchorPrice(TradingDayInfo this, PriceAnchor anchor = PriceAnch
 
 export method getAnchorTime(TradingDayInfo this, PriceAnchor anchor = PriceAnchor.PreviousDaySettlement) =>
     switch anchor
-        PriceAnchor.PreviousDaySettlement => this.OpenTime
+        PriceAnchor.PreviousDaySettlement => not( na(this.PreviousSettlementTime) ) ? this.PreviousSettlementTime : this.OpenTime
         PriceAnchor.DayOpen               => this.OpenTime
         PriceAnchor.PreviousDayClose      => this.PreviousCloseTime
         PriceAnchor.RegularOpen           => this.RegularOpenTime
         PriceAnchor.RegularClose          => this.RegularCloseTime
         =>                                   int(na)
+
+
+export method hasPostSettlementRollover(TradingDayInfo this) =>
+    ( timeframe.isintraday and not( this.IsHolidayCarryover ) and not( na(this.SettlementTime) ) and ( this.SettlementTime > this.OpenTime ) and ( this.SettlementTime <= time ) and not( na(this.OfficialSettlementPrice) ) )
 
 
 export method getRangeSpan(TradingDayInfo this) =>
@@ -610,14 +613,6 @@ export method getPreviousTradingMonthInfo(Asset this) =>
     this.PreviousTradingMonthInfo
 
 
-export method getAverageDailyRange(Asset this) =>
-    this.AverageDailyRange
-
-
-export method getAverageWeeklyRange(Asset this) =>
-    this.AverageWeeklyRange
-
-
 export method getActiveAnchorPrice(Asset this, PriceAnchor anchor = PriceAnchor.PreviousDaySettlement) =>
     TradingDayInfo   currentDay   = this.TradingDaysHolderInfo.CurrentTradingDayInfo
     TradingDayInfo   previousDay  = this.TradingDaysHolderInfo.PreviousTradingDayInfo
@@ -632,7 +627,7 @@ export method getActiveAnchorPrice(Asset this, PriceAnchor anchor = PriceAnchor.
         PriceAnchor.PreviousDayClose      => activePrice := not( na(currentDay) )   ? currentDay.PreviousClosePrice       : float(na)
         PriceAnchor.RegularOpen           => activePrice := not( na(currentDay) )   ? ( not( na(currentDay.RegularOpenPrice) )  ? currentDay.RegularOpenPrice  : ( not( na(previousDay) ) ? previousDay.RegularOpenPrice  : float(na) ) ) : float(na)
         PriceAnchor.RegularClose          => activePrice := not( na(currentDay) )   ? ( not( na(currentDay.RegularClosePrice) ) ? currentDay.RegularClosePrice : ( not( na(previousDay) ) ? previousDay.RegularClosePrice : float(na) ) ) : float(na)
-        PriceAnchor.PreviousDaySettlement => activePrice := not( na(currentDay) )   ? currentDay.PreviousSettlementPrice  : float(na)
+        PriceAnchor.PreviousDaySettlement => activePrice := not( na(currentDay) )   ? ( currentDay.hasPostSettlementRollover()  ? currentDay.OfficialSettlementPrice : currentDay.PreviousSettlementPrice ) : float(na)
     activePrice
 
 
@@ -640,17 +635,7 @@ export method getCurrentSettlementPrice(Asset this) =>
     this.getActiveAnchorPrice(PriceAnchor.PreviousDaySettlement)
 
 
-getCompletedRangeAverageInternal(int periodLength) =>
-    float sumRanges = 0.0
-    int   count     = 0
-    for barOffset = 1 to periodLength
-        if ( not( na(high[barOffset]) ) and not( na(low[barOffset]) ) )
-            sumRanges += math.max(0.0, high[barOffset] - low[barOffset])
-            count     += 1
-    ( count > 0 ) ? math.round_to_mintick(sumRanges / float(count)) : float(na)
-
-
-export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement = false, float customSettlementPrice = na) =>
+export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement = false, float customSettlementPrice = na, bool fetchDailySettlement = true, bool fetchWeekly = true, bool fetchMonthly = true) =>
     var bool   usesExchangeSettlement      = ( ( syminfo.type == "futures" ) or ( syminfo.type == "future" ) )
     var bool   usesRegularSessionClose     = ( ( syminfo.type == "stock" ) or ( syminfo.type == "fund" ) or ( syminfo.type == "dr" ) or ( syminfo.type == "index" ) )
     var bool   preferIntradayCut           = ( not( usesExchangeSettlement ) and not( usesRegularSessionClose ) )
@@ -666,12 +651,13 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
     var int    maxRolloverSeconds          = ( ( settlementMinuteOfDay % 60 ) == 0 ) ? 3600 : 1800
     var bool   canDetectRollover           = ( timeframe.isintraday and not( na(rawTimeFrameInSeconds) ) and ( rawTimeFrameInSeconds <= maxRolloverSeconds ) )
     var bool   isOneMinuteOrLower          = ( canDetectRollover and ( rawTimeFrameInSeconds > 0 ) and ( rawTimeFrameInSeconds <= 60 ) )
-    var string weeklyFetchTimeFrame        = timeframe.ismonthly ? timeframe.period : "1W"
 
-    var   bool             isHistoricalReplayCut    = ( ( timenow - last_bar_time ) > 432000000 )
-    varip bool             hasDetectedReplayStep    = false
-    varip int              lastHtfFetchedTradingDay = -1
-    varip map<int, float>  dailySettlementMap       = map.new<int, float>()
+    var   bool             isHistoricalReplayCut        = ( ( timenow - last_bar_time ) > 432000000 )
+    varip bool             hasDetectedReplayStep        = false
+    varip int              lastFetchedDailyTradingDay   = -1
+    varip int              lastFetchedWeeklyTradingDay  = -1
+    varip int              lastFetchedMonthlyTradingDay = -1
+    varip map<int, float>  dailySettlementMap           = map.new<int, float>()
 
     if ( barstate.isrealtime and ( timenow > ( nz(time_close, time) + 60000 ) ) )
         hasDetectedReplayStep := true
@@ -683,10 +669,10 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
     bool  isCustomSettlementActive   = ( hasCustomSettlement and not( na(customSettlementPrice) ) and ( customSettlementPrice > 0.0 ) )
     float roundedCustomSettlement    = isCustomSettlementActive ? math.round_to_mintick(customSettlementPrice) : float(na)
 
-    // 1. Last-Bar Multi-Horizon Fetch (3 requests total: 1D Settlements+ADR20, 1W+AWR12, 1M — executes ONCE on barstate.islast)
-    bool  didFetchHigherTimeframes = false
-    float fetchedDailyAdr20        = na
-    float fetchedWeeklyAwr12       = na
+    // 1. Selective Last-Bar Fetch (fires ONLY the horizon actually requested by the caller)
+    bool  didFetchDailySettlements = false
+    bool  didFetchWeekly           = false
+    bool  didFetchMonthly          = false
 
     int   wCurrOpenTime  = na
     int   wCurrCloseTime = na
@@ -712,73 +698,77 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
     float mPrevLow       = na
     float mPrevClose     = na
 
-    if ( isEnabled and barstate.islast and ( lastHtfFetchedTradingDay != currentTradingDayTimestamp ) )
-        [dt0, dt1, dt2, dt3, dt4, dt5, dt6, dt7, dt8, dt9, dt10, dt11, dt12, dt13, dt14, dt15, dt16, dt17, dt18, dt19, dt20, dt21, dt22, dc0, dc1, dc2, dc3, dc4, dc5, dc6, dc7, dc8, dc9, dc10, dc11, dc12, dc13, dc14, dc15, dc16, dc17, dc18, dc19, dc20, dc21, dc22, adr20] = request.security(
-            dailySettlementTickerId,
-            "1D",
-            [time_close, time_close[1], time_close[2], time_close[3], time_close[4], time_close[5], time_close[6], time_close[7], time_close[8], time_close[9], time_close[10], time_close[11], time_close[12], time_close[13], time_close[14], time_close[15], time_close[16], time_close[17], time_close[18], time_close[19], time_close[20], time_close[21], time_close[22], close, close[1], close[2], close[3], close[4], close[5], close[6], close[7], close[8], close[9], close[10], close[11], close[12], close[13], close[14], close[15], close[16], close[17], close[18], close[19], close[20], close[21], close[22], getCompletedRangeAverageInternal(20)],
-            gaps                  = barmerge.gaps_off,
-            lookahead             = barmerge.lookahead_on,
-            ignore_invalid_symbol = true,
-            calc_bars_count       = 30
-        )
-        [fwCurrOpenT, fwCurrCloseT, fwCurrO, fwCurrH, fwCurrL, fwPrevOpenT, fwPrevCloseT, fwPrevO, fwPrevH, fwPrevL, fwPrevC, awr12] = request.security(
-            syminfo.tickerid,
-            weeklyFetchTimeFrame,
-            [time, time_close, open, high, low, time[1], time_close[1], open[1], high[1], low[1], close[1], getCompletedRangeAverageInternal(12)],
-            gaps                  = barmerge.gaps_off,
-            lookahead             = barmerge.lookahead_on,
-            ignore_invalid_symbol = true,
-            calc_bars_count       = 15
-        )
-        [fmCurrOpenT, fmCurrCloseT, fmCurrO, fmCurrH, fmCurrL, fmPrevOpenT, fmPrevCloseT, fmPrevO, fmPrevH, fmPrevL, fmPrevC] = request.security(
-            syminfo.tickerid,
-            "1M",
-            [time, time_close, open, high, low, time[1], time_close[1], open[1], high[1], low[1], close[1]],
-            gaps                  = barmerge.gaps_off,
-            lookahead             = barmerge.lookahead_on,
-            ignore_invalid_symbol = true,
-            calc_bars_count       = 5
-        )
+    if ( isEnabled and barstate.islast )
+        if ( fetchDailySettlement and not( timeframe.isweekly ) and not( timeframe.ismonthly ) and not( useIntradayCutForDays ) and ( lastFetchedDailyTradingDay != currentTradingDayTimestamp ) )
+            [dt0, dt1, dt2, dt3, dt4, dt5, dt6, dt7, dt8, dt9, dt10, dt11, dt12, dt13, dt14, dt15, dt16, dt17, dt18, dt19, dt20, dt21, dt22, dc0, dc1, dc2, dc3, dc4, dc5, dc6, dc7, dc8, dc9, dc10, dc11, dc12, dc13, dc14, dc15, dc16, dc17, dc18, dc19, dc20, dc21, dc22] = request.security(
+                dailySettlementTickerId,
+                "1D",
+                [time_close, time_close[1], time_close[2], time_close[3], time_close[4], time_close[5], time_close[6], time_close[7], time_close[8], time_close[9], time_close[10], time_close[11], time_close[12], time_close[13], time_close[14], time_close[15], time_close[16], time_close[17], time_close[18], time_close[19], time_close[20], time_close[21], time_close[22], close, close[1], close[2], close[3], close[4], close[5], close[6], close[7], close[8], close[9], close[10], close[11], close[12], close[13], close[14], close[15], close[16], close[17], close[18], close[19], close[20], close[21], close[22]],
+                gaps                  = barmerge.gaps_off,
+                lookahead             = barmerge.lookahead_on,
+                ignore_invalid_symbol = true,
+                calc_bars_count       = 30
+            )
+            lastFetchedDailyTradingDay := currentTradingDayTimestamp
+            didFetchDailySettlements   := true
 
-        lastHtfFetchedTradingDay := currentTradingDayTimestamp
-        didFetchHigherTimeframes := true
-        fetchedDailyAdr20        := adr20
-        fetchedWeeklyAwr12       := awr12
+            int          maxConfirmedDailyCloseTime = ( not( isBarReplay ) and barstate.ishistory ) ? math.max(barCloseTime, timenow) : barCloseTime
+            array<int>   dailyCloseTimes            = array.from(dt22, dt21, dt20, dt19, dt18, dt17, dt16, dt15, dt14, dt13, dt12, dt11, dt10, dt9, dt8, dt7, dt6, dt5, dt4, dt3, dt2, dt1, dt0)
+            array<float> dailyClosePrices           = array.from(dc22, dc21, dc20, dc19, dc18, dc17, dc16, dc15, dc14, dc13, dc12, dc11, dc10, dc9, dc8, dc7, dc6, dc5, dc4, dc3, dc2, dc1, dc0)
+            dailySettlementMap.clear()
+            for idx = 0 to ( dailyCloseTimes.size() - 1 )
+                int   dailyCloseTime  = dailyCloseTimes.get(idx)
+                float dailyClosePrice = dailyClosePrices.get(idx)
+                if ( not( na(dailyCloseTime) ) and not( na(dailyClosePrice) ) and ( dailyCloseTime <= maxConfirmedDailyCloseTime ) )
+                    dailySettlementMap.put(dailyCloseTime, dailyClosePrice)
 
-        int          maxConfirmedDailyCloseTime = ( not( isBarReplay ) and barstate.ishistory ) ? math.max(barCloseTime, timenow) : barCloseTime
-        array<int>   dailyCloseTimes            = array.from(dt22, dt21, dt20, dt19, dt18, dt17, dt16, dt15, dt14, dt13, dt12, dt11, dt10, dt9, dt8, dt7, dt6, dt5, dt4, dt3, dt2, dt1, dt0)
-        array<float> dailyClosePrices           = array.from(dc22, dc21, dc20, dc19, dc18, dc17, dc16, dc15, dc14, dc13, dc12, dc11, dc10, dc9, dc8, dc7, dc6, dc5, dc4, dc3, dc2, dc1, dc0)
-        dailySettlementMap.clear()
-        for idx = 0 to ( dailyCloseTimes.size() - 1 )
-            int   dailyCloseTime  = dailyCloseTimes.get(idx)
-            float dailyClosePrice = dailyClosePrices.get(idx)
-            if ( not( na(dailyCloseTime) ) and not( na(dailyClosePrice) ) and ( dailyCloseTime <= maxConfirmedDailyCloseTime ) )
-                dailySettlementMap.put(dailyCloseTime, dailyClosePrice)
+        if ( fetchWeekly and not( timeframe.ismonthly ) and ( lastFetchedWeeklyTradingDay != currentTradingDayTimestamp ) )
+            [fwCurrOpenT, fwCurrCloseT, fwCurrO, fwCurrH, fwCurrL, fwPrevOpenT, fwPrevCloseT, fwPrevO, fwPrevH, fwPrevL, fwPrevC] = request.security(
+                syminfo.tickerid,
+                "1W",
+                [time, time_close, open, high, low, time[1], time_close[1], open[1], high[1], low[1], close[1]],
+                gaps                  = barmerge.gaps_off,
+                lookahead             = barmerge.lookahead_on,
+                ignore_invalid_symbol = true,
+                calc_bars_count       = 5
+            )
+            lastFetchedWeeklyTradingDay := currentTradingDayTimestamp
+            didFetchWeekly              := true
+            wCurrOpenTime               := fwCurrOpenT
+            wCurrCloseTime              := fwCurrCloseT
+            wCurrOpen                   := fwCurrO
+            wCurrHigh                   := fwCurrH
+            wCurrLow                    := fwCurrL
+            wPrevOpenTime               := fwPrevOpenT
+            wPrevCloseTime              := fwPrevCloseT
+            wPrevOpen                   := fwPrevO
+            wPrevHigh                   := fwPrevH
+            wPrevLow                    := fwPrevL
+            wPrevClose                  := fwPrevC
 
-        wCurrOpenTime  := fwCurrOpenT
-        wCurrCloseTime := fwCurrCloseT
-        wCurrOpen      := fwCurrO
-        wCurrHigh      := fwCurrH
-        wCurrLow       := fwCurrL
-        wPrevOpenTime  := fwPrevOpenT
-        wPrevCloseTime := fwPrevCloseT
-        wPrevOpen      := fwPrevO
-        wPrevHigh      := fwPrevH
-        wPrevLow       := fwPrevL
-        wPrevClose     := fwPrevC
-
-        mCurrOpenTime  := fmCurrOpenT
-        mCurrCloseTime := fmCurrCloseT
-        mCurrOpen      := fmCurrO
-        mCurrHigh      := fmCurrH
-        mCurrLow       := fmCurrL
-        mPrevOpenTime  := fmPrevOpenT
-        mPrevCloseTime := fmPrevCloseT
-        mPrevOpen      := fmPrevO
-        mPrevHigh      := fmPrevH
-        mPrevLow       := fmPrevL
-        mPrevClose     := fmPrevC
+        if ( fetchMonthly and ( lastFetchedMonthlyTradingDay != currentTradingDayTimestamp ) )
+            [fmCurrOpenT, fmCurrCloseT, fmCurrO, fmCurrH, fmCurrL, fmPrevOpenT, fmPrevCloseT, fmPrevO, fmPrevH, fmPrevL, fmPrevC] = request.security(
+                syminfo.tickerid,
+                "1M",
+                [time, time_close, open, high, low, time[1], time_close[1], open[1], high[1], low[1], close[1]],
+                gaps                  = barmerge.gaps_off,
+                lookahead             = barmerge.lookahead_on,
+                ignore_invalid_symbol = true,
+                calc_bars_count       = 5
+            )
+            lastFetchedMonthlyTradingDay := currentTradingDayTimestamp
+            didFetchMonthly              := true
+            mCurrOpenTime                := fmCurrOpenT
+            mCurrCloseTime               := fmCurrCloseT
+            mCurrOpen                    := fmCurrO
+            mCurrHigh                    := fmCurrH
+            mCurrLow                     := fmCurrL
+            mPrevOpenTime                := fmPrevOpenT
+            mPrevCloseTime               := fmPrevCloseT
+            mPrevOpen                    := fmPrevO
+            mPrevHigh                    := fmPrevH
+            mPrevLow                     := fmPrevL
+            mPrevClose                   := fmPrevC
 
     // 2. Per-Bar Chart State Machine (strictly isolated from request.security hoisting)
     varip int   previousTradingDayTimestamp = 0
@@ -808,54 +798,48 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
         previousTradingDayTimestamp := currentTradingDayTimestamp
 
     if ( isEnabled )
-        // A. Populate ADR, AWR, Weekly & Monthly Info on Last-Bar Fetch
-        if ( didFetchHigherTimeframes )
-            if ( not( na(fetchedDailyAdr20) ) )
-                this.AverageDailyRange := fetchedDailyAdr20
+        // A. Populate Weekly & Monthly Info on Last-Bar Fetch
+        if ( didFetchWeekly and not( timeframe.ismonthly ) )
+            if ( not( na(wPrevOpenTime) ) )
+                int prevWeekNominalTs   = ( wPrevOpenTime + 43200000 )
+                int prevWeekCloseAnchor = not( na(wPrevCloseTime) ) ? math.max(wPrevOpenTime, wPrevCloseTime - 60000) : wPrevOpenTime
+                this.PreviousTradingWeekInfo := TradingWeekInfo.new(
+                    TradingWeekTimestamp = prevWeekNominalTs,
+                    Year                 = year(prevWeekNominalTs, "UTC"),
+                    WeekOfYear           = weekofyear(prevWeekNominalTs, "UTC"),
+                    OpenTime             = wPrevOpenTime,
+                    OpenPrice            = wPrevOpen,
+                    HighTime             = wPrevOpenTime,
+                    HighPrice            = wPrevHigh,
+                    LowTime              = wPrevOpenTime,
+                    LowPrice             = wPrevLow,
+                    CloseTime            = prevWeekCloseAnchor,
+                    ClosePrice           = wPrevClose,
+                    PreviousCloseTime    = int(na),
+                    PreviousClosePrice   = float(na)
+                )
 
-            if ( not( timeframe.ismonthly ) )
-                if ( not( na(fetchedWeeklyAwr12) ) )
-                    this.AverageWeeklyRange := fetchedWeeklyAwr12
+            if ( not( na(wCurrOpenTime) ) )
+                int  currWeekNominalTs       = ( wCurrOpenTime + 43200000 )
+                int  currWeekPrevCloseAnchor = not( na(wPrevCloseTime) ) ? math.max(nz(wPrevOpenTime, wPrevCloseTime - 60000), wPrevCloseTime - 60000) : int(na)
+                bool useLiveBarOnlyForWeek   = ( isBarReplay and ( wCurrCloseTime > barCloseTime ) )
+                this.CurrentTradingWeekInfo := TradingWeekInfo.new(
+                    TradingWeekTimestamp = currWeekNominalTs,
+                    Year                 = year(currWeekNominalTs, "UTC"),
+                    WeekOfYear           = weekofyear(currWeekNominalTs, "UTC"),
+                    OpenTime             = wCurrOpenTime,
+                    OpenPrice            = wCurrOpen,
+                    HighTime             = useLiveBarOnlyForWeek ? time : wCurrOpenTime,
+                    HighPrice            = useLiveBarOnlyForWeek ? high : wCurrHigh,
+                    LowTime              = useLiveBarOnlyForWeek ? time : wCurrOpenTime,
+                    LowPrice             = useLiveBarOnlyForWeek ? low  : wCurrLow,
+                    CloseTime            = barCloseTime,
+                    ClosePrice           = close,
+                    PreviousCloseTime    = currWeekPrevCloseAnchor,
+                    PreviousClosePrice   = wPrevClose
+                )
 
-                if ( not( na(wPrevOpenTime) ) )
-                    int prevWeekNominalTs   = ( wPrevOpenTime + 43200000 )
-                    int prevWeekCloseAnchor = not( na(wPrevCloseTime) ) ? math.max(wPrevOpenTime, wPrevCloseTime - 60000) : wPrevOpenTime
-                    this.PreviousTradingWeekInfo := TradingWeekInfo.new(
-                        TradingWeekTimestamp = prevWeekNominalTs,
-                        Year                 = year(prevWeekNominalTs, "UTC"),
-                        WeekOfYear           = weekofyear(prevWeekNominalTs, "UTC"),
-                        OpenTime             = wPrevOpenTime,
-                        OpenPrice            = wPrevOpen,
-                        HighTime             = wPrevOpenTime,
-                        HighPrice            = wPrevHigh,
-                        LowTime              = wPrevOpenTime,
-                        LowPrice             = wPrevLow,
-                        CloseTime            = prevWeekCloseAnchor,
-                        ClosePrice           = wPrevClose,
-                        PreviousCloseTime    = int(na),
-                        PreviousClosePrice   = float(na)
-                    )
-
-                if ( not( na(wCurrOpenTime) ) )
-                    int  currWeekNominalTs       = ( wCurrOpenTime + 43200000 )
-                    int  currWeekPrevCloseAnchor = not( na(wPrevCloseTime) ) ? math.max(nz(wPrevOpenTime, wPrevCloseTime - 60000), wPrevCloseTime - 60000) : int(na)
-                    bool useLiveBarOnlyForWeek   = ( isBarReplay and ( wCurrCloseTime > barCloseTime ) )
-                    this.CurrentTradingWeekInfo := TradingWeekInfo.new(
-                        TradingWeekTimestamp = currWeekNominalTs,
-                        Year                 = year(currWeekNominalTs, "UTC"),
-                        WeekOfYear           = weekofyear(currWeekNominalTs, "UTC"),
-                        OpenTime             = wCurrOpenTime,
-                        OpenPrice            = wCurrOpen,
-                        HighTime             = useLiveBarOnlyForWeek ? time : wCurrOpenTime,
-                        HighPrice            = useLiveBarOnlyForWeek ? high : wCurrHigh,
-                        LowTime              = useLiveBarOnlyForWeek ? time : wCurrOpenTime,
-                        LowPrice             = useLiveBarOnlyForWeek ? low  : wCurrLow,
-                        CloseTime            = barCloseTime,
-                        ClosePrice           = close,
-                        PreviousCloseTime    = currWeekPrevCloseAnchor,
-                        PreviousClosePrice   = wPrevClose
-                    )
-
+        if ( didFetchMonthly )
             if ( not( na(mPrevOpenTime) ) )
                 int prevMonthNominalTs   = ( mPrevOpenTime + 43200000 )
                 int prevMonthCloseAnchor = not( na(mPrevCloseTime) ) ? math.max(mPrevOpenTime, mPrevCloseTime - 60000) : mPrevOpenTime
@@ -928,6 +912,7 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
                 if ( na(currentDay) or isNewTradingDay )
                     int   priorDayCloseTime       = ( ( bar_index > 0 ) and not( na(time[1]) ) )  ? time[1]  : int(na)
                     float priorDayClosePrice      = ( ( bar_index > 0 ) and not( na(close[1]) ) ) ? close[1] : float(na)
+                    int   priorSettlementTime     = int(na)
                     float priorChartCutSettlement = priorDayClosePrice
                     bool  previousDayClosedEarly  = false
 
@@ -943,12 +928,13 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
 
                         if ( previousDayClosedEarly and not( na(currentDay.PreviousSettlementPrice) ) )
                             currentDay.IsHolidayCarryover      := true
-                            currentDay.SettlementTime          := currentDay.CloseTime
+                            currentDay.SettlementTime          := not( na(currentDay.PreviousSettlementTime) ) ? currentDay.PreviousSettlementTime : priorDayCloseTime
                             currentDay.OfficialSettlementPrice := currentDay.PreviousSettlementPrice
                         else if ( na(currentDay.OfficialSettlementPrice) )
-                            currentDay.SettlementTime          := currentDay.CloseTime
+                            currentDay.SettlementTime          := canDetectRollover ? priorDayCloseTime : int(na)
                             currentDay.OfficialSettlementPrice := currentDay.ClosePrice
 
+                        priorSettlementTime     := currentDay.SettlementTime
                         priorDayClosePrice      := currentDay.ClosePrice
                         priorChartCutSettlement := currentDay.OfficialSettlementPrice
 
@@ -959,6 +945,7 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
                         TradingDayTimestamp     = currentTradingDayTimestamp,
                         OpenTime                = time,
                         OpenPrice               = open,
+                        PreviousSettlementTime  = priorSettlementTime,
                         PreviousSettlementPrice = priorChartCutSettlement,
                         CloseTime               = barCloseTime,
                         ClosePrice              = close,
@@ -1025,6 +1012,7 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
                     RegularClosePrice       = isHigherTimeFrameConfirmed ? close        : float(na),
                     SettlementTime          = barCloseTime,
                     OfficialSettlementPrice = isHigherTimeFrameConfirmed ? close        : float(na),
+                    PreviousSettlementTime  = time,
                     PreviousSettlementPrice = priorClosePrice,
                     CloseTime               = barCloseTime,
                     ClosePrice              = close,
@@ -1056,7 +1044,7 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
 
         // C. Reconcile Stored TradingDaysInfo Against Official 1D Settlements on Last Bar
         if ( barstate.islast )
-            if ( didFetchHigherTimeframes and not( useIntradayCutForDays ) and ( dailySettlementMap.size() > 0 ) )
+            if ( didFetchDailySettlements and not( useIntradayCutForDays ) and ( dailySettlementMap.size() > 0 ) )
                 TradingDayInfo previousIteratedDay = na
                 for [_, dayInfo] in tradingDaysHolder.MapTradingDaysInfo
                     if ( na(previousIteratedDay) )
@@ -1083,6 +1071,10 @@ export method update(Asset this, bool isEnabled = true, bool hasCustomSettlement
                     previousIteratedDay := dayInfo
 
             if ( isCustomSettlementActive and not( na(tradingDaysHolder.CurrentTradingDayInfo) ) )
-                tradingDaysHolder.CurrentTradingDayInfo.PreviousSettlementPrice := roundedCustomSettlement
+                TradingDayInfo activeDay = tradingDaysHolder.CurrentTradingDayInfo
+                if ( activeDay.hasPostSettlementRollover() )
+                    activeDay.OfficialSettlementPrice := roundedCustomSettlement
+                else
+                    activeDay.PreviousSettlementPrice := roundedCustomSettlement
 
     true

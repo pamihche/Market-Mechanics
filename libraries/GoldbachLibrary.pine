@@ -8,10 +8,11 @@ import MihChe/AssetLibrary/1 as AssetLib
 
 
 //====================================================================
-// CONSTANTS
+// HELPER FUNCTIONS
 //====================================================================
 
-var int CHART_TIMEFRAME_IN_MILLISECONDS = ( math.max(1, nz(timeframe.in_seconds(timeframe.period), 86400)) * 1000 )
+getChartTimeFrameMilliseconds() =>
+    ( math.max(1, nz(timeframe.in_seconds(timeframe.period), 86400)) * 1000 )
 
 
 //====================================================================
@@ -24,8 +25,6 @@ export enum DealingRangeMode
 
 
 export enum Po3SizeMode
-    AutoWeekly = 'Auto (Weekly AWR)'
-    AutoDaily  = 'Auto (Daily ADR)'
     Po3_3      = '3'
     Po3_9      = '9'
     Po3_27     = '27'
@@ -175,11 +174,12 @@ export type PartitionsHolder
 export type Settings
     DealingRangeMode     RangeMode                        = DealingRangeMode.DynamicAnchor
     AssetLib.PriceAnchor Anchor                           = AssetLib.PriceAnchor.PreviousDaySettlement
-    Po3SizeMode          Po3Mode                          = Po3SizeMode.AutoWeekly
+    Po3SizeMode          Po3Mode                          = Po3SizeMode.Po3_729
     PartitionShiftMode   ShiftMode                        = PartitionShiftMode.None
     ScaleMode            PriceScaleMode                   = ScaleMode.Auto
     int                  MaxPartitions                    = 2
     bool                 ShowHistoricalInnerLevels        = false
+    bool                 ExtendLeft                       = false
 
     // Range Boundaries (0% / 100%)
     bool                 ShowRangeBoundaries              = true
@@ -327,12 +327,6 @@ getPo3ValueByExponent(int exponent) =>
         =>    243.0
 
 
-findClosestPo3Exponent(float targetScaledRange) =>
-    float clampedScaledRange = math.max(1.0, targetScaledRange)
-    int   closestExponent    = int(math.round(math.log(clampedScaledRange) / math.log(3.0)))
-    math.min(12, math.max(1, closestExponent))
-
-
 export resolveEffectivePriceScale(AssetLib.Asset asset, ScaleMode scaleMode = ScaleMode.Auto) =>
     float autoDetectedScale = not( na(asset) ) ? asset.PriceScale : 1.0
     switch scaleMode
@@ -345,8 +339,8 @@ export resolveEffectivePriceScale(AssetLib.Asset asset, ScaleMode scaleMode = Sc
         =>                         autoDetectedScale
 
 
-resolvePo3Exponent(AssetLib.Asset asset, Po3SizeMode po3Mode, float priceScale) =>
-    int manualExponent = switch po3Mode
+resolvePo3Exponent(Po3SizeMode po3Mode) =>
+    switch po3Mode
         Po3SizeMode.Po3_3      => 1
         Po3SizeMode.Po3_9      => 2
         Po3SizeMode.Po3_27     => 3
@@ -359,24 +353,12 @@ resolvePo3Exponent(AssetLib.Asset asset, Po3SizeMode po3Mode, float priceScale) 
         Po3SizeMode.Po3_59049  => 10
         Po3SizeMode.Po3_177147 => 11
         Po3SizeMode.Po3_531441 => 12
-        =>                        -1
-
-    int resolvedExponent = manualExponent
-    if ( manualExponent < 0 )
-        AssetLib.TradingDayInfo currentDay = not( na(asset) ) ? asset.getCurrentTradingDayInfo() : na
-        float currentDaySpan               = not( na(currentDay) ) ? currentDay.getRangeSpan() : float(na)
-        float fallbackDailySpan            = not( na(currentDaySpan) ) and ( currentDaySpan > 0.0 ) ? currentDaySpan : ( math.max(syminfo.mintick * 10.0, high - low) * 8.0 )
-        float averageDailyRange            = ( not( na(asset) ) and not( na(asset.AverageDailyRange) ) and ( asset.AverageDailyRange > 0.0 ) ) ? asset.AverageDailyRange : fallbackDailySpan
-        float averageWeeklyRange           = ( not( na(asset) ) and not( na(asset.AverageWeeklyRange) ) and ( asset.AverageWeeklyRange > 0.0 ) ) ? asset.AverageWeeklyRange : ( averageDailyRange * 2.25 )
-        float referenceRangeSpan           = ( po3Mode == Po3SizeMode.AutoWeekly ) ? averageWeeklyRange : averageDailyRange
-        resolvedExponent                  := findClosestPo3Exponent(referenceRangeSpan * priceScale)
-
-    resolvedExponent
+        =>                        6
 
 
-export resolvePo3Hierarchy(AssetLib.Asset asset, Po3SizeMode po3Mode = Po3SizeMode.AutoWeekly, PartitionShiftMode shiftMode = PartitionShiftMode.None, ScaleMode scaleMode = ScaleMode.Auto) =>
+export resolvePo3Hierarchy(AssetLib.Asset asset, Po3SizeMode po3Mode = Po3SizeMode.Po3_729, PartitionShiftMode shiftMode = PartitionShiftMode.None, ScaleMode scaleMode = ScaleMode.Auto) =>
     float priceScale    = resolveEffectivePriceScale(asset, scaleMode)
-    int   powerExponent = resolvePo3Exponent(asset, po3Mode, priceScale)
+    int   powerExponent = resolvePo3Exponent(po3Mode)
 
     float basePo3Number      = getPo3ValueByExponent(powerExponent)
     float nextHigherPo3      = ( powerExponent < 12 ) ? getPo3ValueByExponent(powerExponent + 1) : ( basePo3Number * 3.0 )
@@ -735,10 +717,11 @@ registerAnchoredPartitionCandidate(PartitionsHolder this, Partition previousPart
     nextPartition
 
 
-export method update(PartitionsHolder this, AssetLib.Asset asset, Settings settings, float referencePrice = close) =>
-    Settings resolvedSettings = na(settings) ? Settings.new() : settings
-    int      maxPartitions    = math.min(20, math.max(1, resolvedSettings.MaxPartitions))
-    int      chartRightTime   = ( time + ( math.max(0, resolvedSettings.RightOffsetBars) * CHART_TIMEFRAME_IN_MILLISECONDS ) )
+export method update(PartitionsHolder this, AssetLib.Asset asset, Settings settings, float referencePrice = close, int fixedStartTime = na) =>
+    Settings resolvedSettings  = na(settings) ? Settings.new() : settings
+    int      maxPartitions     = math.min(20, math.max(1, resolvedSettings.MaxPartitions))
+    int      chartTimeFrameMs  = getChartTimeFrameMilliseconds()
+    int      chartRightTime    = ( time + ( math.max(0, resolvedSettings.RightOffsetBars) * chartTimeFrameMs ) )
 
     this.MaxSize := ( maxPartitions + 2 )
     this.clear()
@@ -747,15 +730,7 @@ export method update(PartitionsHolder this, AssetLib.Asset asset, Settings setti
     if ( resolvedSettings.RangeMode == DealingRangeMode.FixedBase0 )
         [lowPrice, highPrice, equilibriumPrice] = computeFixedBase0Bounds(referencePrice, this.Hierarchy, resolvedSettings.ShiftMode)
         if ( not( na(lowPrice) ) and not( na(highPrice) ) and ( highPrice > lowPrice ) )
-            int earliestStartTime = int(na)
-            if ( not( na(asset) ) and not( na(asset.TradingDaysHolderInfo) ) and not( na(asset.TradingDaysHolderInfo.MapTradingDaysInfo) ) )
-                for [_, dayInfo] in asset.TradingDaysHolderInfo.MapTradingDaysInfo
-                    if ( not( na(dayInfo.OpenTime) ) )
-                        earliestStartTime := dayInfo.OpenTime
-                        break
-            if ( na(earliestStartTime) )
-                earliestStartTime := math.max(0, time - ( 120 * CHART_TIMEFRAME_IN_MILLISECONDS ))
-
+            int earliestStartTime = ( not( na(fixedStartTime) ) and ( fixedStartTime > 0 ) ) ? math.min(time, fixedStartTime) : math.max(0, time - ( 120 * chartTimeFrameMs ))
             Partition base0Partition = createPartitionInternal(1, earliestStartTime, chartRightTime, equilibriumPrice, lowPrice, highPrice, equilibriumPrice, true)
             populatePartitionLevels(base0Partition, resolvedSettings, this.Hierarchy, true)
             this.MapPartitions.put(1, base0Partition)
@@ -788,23 +763,43 @@ export method update(PartitionsHolder this, AssetLib.Asset asset, Settings setti
                 lastPartition   := registerAnchoredPartitionCandidate(this, lastPartition, currMonthKey, currentMonth.OpenTime, chartRightTime, currentMonth.OpenPrice, resolvedSettings)
 
         else if ( not( na(asset) ) and not( na(asset.TradingDaysHolderInfo) ) and not( na(asset.TradingDaysHolderInfo.MapTradingDaysInfo) ) )
-            int validDayCount = 0
+            AssetLib.TradingDayInfo currentDay                = asset.TradingDaysHolderInfo.CurrentTradingDayInfo
+            bool                    isSettlementAnchor        = ( resolvedSettings.Anchor == AssetLib.PriceAnchor.PreviousDaySettlement )
+            bool                    hasPostSettlementRollover = ( isSettlementAnchor and not( na(currentDay) ) and currentDay.hasPostSettlementRollover() )
+
+            int validCandidateCount = 0
+            int lastCountedTime     = -1
             for [_, dayInfo] in asset.TradingDaysHolderInfo.MapTradingDaysInfo
                 float candidatePrice = dayInfo.getAnchorPrice(resolvedSettings.Anchor)
                 int   candidateTime  = dayInfo.getAnchorTime(resolvedSettings.Anchor)
-                if ( not( na(candidatePrice) ) and not( na(candidateTime) ) )
-                    validDayCount += 1
+                bool  isDuplicateCut = ( isSettlementAnchor and dayInfo.IsHolidayCarryover and ( lastCountedTime > 0 ) and ( candidateTime <= lastCountedTime ) )
+                if ( not( na(candidatePrice) ) and not( na(candidateTime) ) and not( isDuplicateCut ) )
+                    validCandidateCount += 1
+                    lastCountedTime     := candidateTime
 
-            int firstIncludedIndex = math.max(0, validDayCount - maxPartitions)
+            if ( hasPostSettlementRollover )
+                validCandidateCount += 1
+
+            int firstIncludedIndex = math.max(0, validCandidateCount - maxPartitions)
             int currentValidIndex  = 0
+            int lastRegisteredTime = -1
 
             for [dayKey, dayInfo] in asset.TradingDaysHolderInfo.MapTradingDaysInfo
                 float candidatePrice = dayInfo.getAnchorPrice(resolvedSettings.Anchor)
                 int   candidateTime  = dayInfo.getAnchorTime(resolvedSettings.Anchor)
-                if ( not( na(candidatePrice) ) and not( na(candidateTime) ) )
+                bool  isDuplicateCut = ( isSettlementAnchor and dayInfo.IsHolidayCarryover and ( lastRegisteredTime > 0 ) and ( candidateTime <= lastRegisteredTime ) )
+                if ( not( na(candidatePrice) ) and not( na(candidateTime) ) and not( isDuplicateCut ) )
                     if ( currentValidIndex >= firstIncludedIndex )
                         lastPartition := registerAnchoredPartitionCandidate(this, lastPartition, dayKey, candidateTime, chartRightTime, candidatePrice, resolvedSettings)
-                    currentValidIndex += 1
+                    lastRegisteredTime := candidateTime
+                    currentValidIndex  += 1
+
+            if ( hasPostSettlementRollover )
+                if ( currentValidIndex >= firstIncludedIndex )
+                    int postSettlementKey = ( nz(currentDay.TradingDayTimestamp, currentDay.OpenTime) + 1 )
+                    lastPartition        := registerAnchoredPartitionCandidate(this, lastPartition, postSettlementKey, currentDay.SettlementTime, chartRightTime, currentDay.OfficialSettlementPrice, resolvedSettings)
+                else if ( not( na(lastPartition) ) )
+                    lastPartition.EndTime := currentDay.SettlementTime
 
         if ( not( na(lastPartition) ) )
             populatePartitionLevels(lastPartition, resolvedSettings, this.Hierarchy, true)
@@ -948,12 +943,14 @@ resolveLevelVisualStyle(LevelCategory category, Settings settings) =>
     [resolvedColor, resolvedStyle, resolvedWidth]
 
 
-method renderLevelDrawing(LevelDrawing this, int startTime, int endTime, float priceLevel, color lineColor, string lineStyle, int lineWidth, bool showLabel, string labelText) =>
+method renderLevelDrawing(LevelDrawing this, int startTime, int endTime, float priceLevel, color lineColor, string lineStyle, int lineWidth, bool extendLeft, bool showLabel, string labelText) =>
+    string lineExtend = extendLeft ? extend.left : extend.none
     if ( na(this.Line) )
-        this.Line := line.new(startTime, priceLevel, endTime, priceLevel, xloc = xloc.bar_time, color = lineColor, style = lineStyle, width = lineWidth)
+        this.Line := line.new(startTime, priceLevel, endTime, priceLevel, xloc = xloc.bar_time, extend = lineExtend, color = lineColor, style = lineStyle, width = lineWidth)
     else
         this.Line.set_xy1(startTime, priceLevel)
         this.Line.set_xy2(endTime,   priceLevel)
+        this.Line.set_extend(lineExtend)
         this.Line.set_color(lineColor)
         this.Line.set_style(lineStyle)
         this.Line.set_width(lineWidth)
@@ -972,15 +969,17 @@ method renderLevelDrawing(LevelDrawing this, int startTime, int endTime, float p
     true
 
 
-method renderZoneDrawing(ZoneDrawing this, bool isVisible, int startTime, int endTime, float topPrice, float bottomPrice, color zoneColor) =>
+method renderZoneDrawing(ZoneDrawing this, bool isVisible, int startTime, int endTime, float topPrice, float bottomPrice, color zoneColor, bool extendLeft) =>
     if ( not( isVisible ) or na(topPrice) or na(bottomPrice) or ( topPrice <= bottomPrice ) )
         this.clearZoneDrawing()
     else
+        string boxExtend = extendLeft ? extend.left : extend.none
         if ( na(this.Box) )
-            this.Box := box.new(startTime, topPrice, endTime, bottomPrice, xloc = xloc.bar_time, border_color = color(na), bgcolor = zoneColor)
+            this.Box := box.new(startTime, topPrice, endTime, bottomPrice, xloc = xloc.bar_time, extend = boxExtend, border_color = color(na), bgcolor = zoneColor)
         else
             this.Box.set_lefttop(startTime, topPrice)
             this.Box.set_rightbottom(endTime, bottomPrice)
+            this.Box.set_extend(boxExtend)
             this.Box.set_bgcolor(zoneColor)
     true
 
@@ -990,8 +989,9 @@ method renderPartitionDrawings(PartitionDrawings this, Partition partition, Sett
     if ( not( hasValidWindow ) )
         this.deleteAll()
     else
-        int startTime = partition.StartTime
-        int endTime   = math.max(startTime, partition.EndTime)
+        bool extendLeft = ( settings.ExtendLeft and ( ( settings.RangeMode == DealingRangeMode.FixedBase0 ) or ( settings.MaxPartitions == 1 ) ) )
+        int  endTime    = math.max(partition.StartTime, partition.EndTime)
+        int  startTime  = ( extendLeft and ( partition.StartTime >= endTime ) ) ? ( endTime - 60000 ) : partition.StartTime
 
         // Remove stale level drawings whose keys are no longer present in partition.MapLevels
         bool removedStaleLevel = true
@@ -1014,7 +1014,7 @@ method renderPartitionDrawings(PartitionDrawings this, Partition partition, Sett
 
             [lineColor, lineStyle, lineWidth] = resolveLevelVisualStyle(levelItem.Category, settings)
             bool showThisLabel                = ( showPartitionLabels and levelItem.ShowLabel )
-            levelDrawing.renderLevelDrawing(startTime, endTime, levelItem.Price, lineColor, lineStyle, lineWidth, showThisLabel, levelItem.Tag)
+            levelDrawing.renderLevelDrawing(startTime, endTime, levelItem.Price, lineColor, lineStyle, lineWidth, extendLeft, showThisLabel, levelItem.Tag)
 
         bool allowInnerZones = ( partition.IsActive or settings.ShowHistoricalInnerLevels )
 
@@ -1025,8 +1025,8 @@ method renderPartitionDrawings(PartitionDrawings this, Partition partition, Sett
             float lowerLiqTop    = partition.getPriceAtRatio(settings.LiquidityBoxWide ? 0.17 : 0.11)
             float upperLiqBottom = partition.getPriceAtRatio(settings.LiquidityBoxWide ? 0.83 : 0.89)
             float upperLiqTop    = partition.getPriceAtRatio(settings.LiquidityBoxWide ? 1.00 : 0.97)
-            this.LowerLiquidityZone.renderZoneDrawing(true, startTime, endTime, lowerLiqTop, lowerLiqBottom, liqFillColor)
-            this.UpperLiquidityZone.renderZoneDrawing(true, startTime, endTime, upperLiqTop, upperLiqBottom, liqFillColor)
+            this.LowerLiquidityZone.renderZoneDrawing(true, startTime, endTime, lowerLiqTop, lowerLiqBottom, liqFillColor, extendLeft)
+            this.UpperLiquidityZone.renderZoneDrawing(true, startTime, endTime, upperLiqTop, upperLiqBottom, liqFillColor, extendLeft)
         else
             this.LowerLiquidityZone.clearZoneDrawing()
             this.UpperLiquidityZone.clearZoneDrawing()
@@ -1038,8 +1038,8 @@ method renderPartitionDrawings(PartitionDrawings this, Partition partition, Sett
             float lowerFlowTop    = partition.getPriceAtRatio(settings.FlowBoxSmall ? 0.32 : 0.35)
             float upperFlowBottom = partition.getPriceAtRatio(settings.FlowBoxSmall ? 0.68 : 0.65)
             float upperFlowTop    = partition.getPriceAtRatio(settings.FlowBoxSmall ? 0.74 : 0.77)
-            this.LowerFlowGateZone.renderZoneDrawing(true, startTime, endTime, lowerFlowTop, lowerFlowBottom, flowFillColor)
-            this.UpperFlowGateZone.renderZoneDrawing(true, startTime, endTime, upperFlowTop, upperFlowBottom, flowFillColor)
+            this.LowerFlowGateZone.renderZoneDrawing(true, startTime, endTime, lowerFlowTop, lowerFlowBottom, flowFillColor, extendLeft)
+            this.UpperFlowGateZone.renderZoneDrawing(true, startTime, endTime, upperFlowTop, upperFlowBottom, flowFillColor, extendLeft)
         else
             this.LowerFlowGateZone.clearZoneDrawing()
             this.UpperFlowGateZone.clearZoneDrawing()
@@ -1049,7 +1049,7 @@ method renderPartitionDrawings(PartitionDrawings this, Partition partition, Sett
             color rebalanceFillColor = resolveZoneFillColor(settings.RebalanceColor)
             float rebalanceBottom    = partition.getPriceAtRatio(0.47)
             float rebalanceTop       = partition.getPriceAtRatio(0.53)
-            this.RebalanceZone.renderZoneDrawing(true, startTime, endTime, rebalanceTop, rebalanceBottom, rebalanceFillColor)
+            this.RebalanceZone.renderZoneDrawing(true, startTime, endTime, rebalanceTop, rebalanceBottom, rebalanceFillColor, extendLeft)
         else
             this.RebalanceZone.clearZoneDrawing()
 

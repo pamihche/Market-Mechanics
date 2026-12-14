@@ -4,7 +4,6 @@
 //@version=6
 indicator("Goldbach Matrix", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 200)
 
-import MihChe/HelperLibrary/1   as HelperLib
 import MihChe/AssetLibrary/1    as AssetLib
 import MihChe/GoldbachLibrary/1 as GoldbachLib
 
@@ -25,7 +24,7 @@ const string GRP_DISPLAY    = "Labels & Diagnostics"
 const string TT_ENABLE     = "Master switch for Goldbach Matrix calculations, partition drawings, and Pine Logs diagnostics."
 const string TT_RANGE_MODE = "Dynamic Anchor (EQ): Centers the 50% Equilibrium of the PO3 range on the selected Asset PriceAnchor.\nFixed Base-0 (ODR): Builds the mathematical Base-0 PO3 partition around current price."
 const string TT_ANCHOR     = "Reference price used as 50% Equilibrium when Dealing Range Mode is Dynamic Anchor (EQ)."
-const string TT_PO3        = "Auto (Weekly AWR) / Auto (Daily ADR) selects the closest power of 3 in log-space from AssetLibrary's 12w AWR or 20d ADR, or choose a fixed PO3 number."
+const string TT_PO3        = "Power-of-3 (3^n) dealing range size."
 const string TT_SHIFT      = "Optional ±1/2 PO3 shift or Hidden Mid ((PO3 + Next) / 2) range expansion."
 const string TT_SCALE      = "Auto uses AssetLibrary's auto-detected instrument scale (1 for Indices/Metals/Energy/Crypto/Equities, 100 for DXY/JPY, 10000 for FX pips, 1000000 for 6J)."
 const string TT_CUSTOM     = "Overrides the active trading day's Previous Day Settlement while preserving historical daily settlements."
@@ -47,11 +46,12 @@ bool inEnableIndicator = input.bool(true, "Enable Goldbach Matrix", tooltip = TT
 GoldbachLib.DealingRangeMode   inRangeMode       = input.enum(GoldbachLib.DealingRangeMode.DynamicAnchor,   "Dealing Range Mode", tooltip = TT_RANGE_MODE, group = GRP_RANGE, active = inEnableIndicator)
 bool                           isDynamicMode     = ( inRangeMode == GoldbachLib.DealingRangeMode.DynamicAnchor )
 AssetLib.PriceAnchor           inPriceAnchor     = input.enum(AssetLib.PriceAnchor.PreviousDaySettlement,   "Dynamic Anchor",     tooltip = TT_ANCHOR,     group = GRP_RANGE, active = ( inEnableIndicator and isDynamicMode ))
-GoldbachLib.Po3SizeMode        inPo3Mode         = input.enum(GoldbachLib.Po3SizeMode.AutoWeekly,           "PO3 Range Size",     tooltip = TT_PO3,        group = GRP_RANGE, active = inEnableIndicator)
+GoldbachLib.Po3SizeMode        inPo3Mode         = input.enum(GoldbachLib.Po3SizeMode.Po3_729,              "PO3 Range Size",     tooltip = TT_PO3,        group = GRP_RANGE, active = inEnableIndicator)
 GoldbachLib.PartitionShiftMode inShiftMode       = input.enum(GoldbachLib.PartitionShiftMode.None,          "Partition Shift",    tooltip = TT_SHIFT,      group = GRP_RANGE, active = inEnableIndicator)
 GoldbachLib.ScaleMode          inPriceScaleMode  = input.enum(GoldbachLib.ScaleMode.Auto,                   "Price Scale",        tooltip = TT_SCALE,      group = GRP_RANGE, active = inEnableIndicator)
 int                            inMaxPartitions   = input.int(2,                                             "Partitions History", minval = 1, maxval = 20, group = GRP_RANGE, active = ( inEnableIndicator and isDynamicMode ))
 bool                           inShowHistInner   = input.bool(false,                                        "Show Inner Levels on Past Partitions",        group = GRP_RANGE, active = ( inEnableIndicator and isDynamicMode and ( inMaxPartitions > 1 ) ))
+bool                           inExtendLeft      = input.bool(false,                                        "Extend Left",                                 group = GRP_RANGE, active = ( inEnableIndicator and ( not( isDynamicMode ) or ( inMaxPartitions == 1 ) ) ))
 
 bool  inUseCustomSettlement   = input.bool(false, "Custom Settlement",               inline = "custSettle", group = GRP_RANGE, active = ( inEnableIndicator and isDynamicMode and ( inPriceAnchor == AssetLib.PriceAnchor.PreviousDaySettlement ) ))
 float inCustomSettlementPrice = input.float(0.0,  "",                  minval = 0.0, inline = "custSettle", group = GRP_RANGE, tooltip = TT_CUSTOM, active = ( inEnableIndicator and isDynamicMode and ( inPriceAnchor == AssetLib.PriceAnchor.PreviousDaySettlement ) and inUseCustomSettlement ))
@@ -148,16 +148,29 @@ var GoldbachLib.DrawingsHolder   GoldbachDrawings = GoldbachLib.getDrawingsHolde
 
 plot(close, display = display.none)
 
-var int    BaseCalendarLookbackDays = ( ( RequiredTradingDays + 2 ) + ( int(( RequiredTradingDays + 2 ) / 5) * 2 ) + 3 )
-var int    CalendarLookbackDays     = timeframe.isweekly ? math.max(BaseCalendarLookbackDays, 120) : ( timeframe.ismonthly ? math.max(BaseCalendarLookbackDays, 400) : BaseCalendarLookbackDays )
-varip bool IsInLookbackWindow       = false
-if ( inEnableIndicator and not( IsInLookbackWindow ) and barstate.isnew )
-    IsInLookbackWindow := HelperLib.isBarInLookBackWindow("D", CalendarLookbackDays)
+var int FirstChartBarTime        = time
+var int CurrentSessionOpenTime   = time
+var int BaseCalendarLookbackDays = ( ( RequiredTradingDays + 2 ) + ( int(( RequiredTradingDays + 2 ) / 5) * 2 ) + 3 )
+var int CalendarLookbackDays     = timeframe.isweekly ? math.max(BaseCalendarLookbackDays, 120) : ( timeframe.ismonthly ? math.max(BaseCalendarLookbackDays, 400) : BaseCalendarLookbackDays )
+var int LookbackStartTimestamp   = timestamp("UTC", year(last_bar_time, "UTC"), month(last_bar_time, "UTC"), dayofmonth(last_bar_time, "UTC") - CalendarLookbackDays, 0, 0)
+
+int currentTradingDay        = nz(time_tradingday, time)
+int previousTradingDay       = nz(time_tradingday[1], currentTradingDay)
+int higherTimeFrameStartTime = nz(time[20], FirstChartBarTime)
+if ( ( bar_index > 0 ) and ( currentTradingDay != previousTradingDay ) )
+    CurrentSessionOpenTime := time
+
+bool isDailySettlementNeeded = ( isDynamicMode and ( inPriceAnchor == AssetLib.PriceAnchor.PreviousDaySettlement ) and not( inUseCustomSettlement and ( inMaxPartitions == 1 ) ) )
+bool isWeeklyFetchNeeded     = ( isDynamicMode and ( inPriceAnchor == AssetLib.PriceAnchor.WeekOpen ) )
+bool isMonthlyFetchNeeded    = ( isDynamicMode and ( inPriceAnchor == AssetLib.PriceAnchor.MonthOpen ) )
 
 Asset.update(
-    isEnabled             = ( inEnableIndicator and IsInLookbackWindow ),
+    isEnabled             = ( inEnableIndicator and isDynamicMode and ( time >= LookbackStartTimestamp ) ),
     hasCustomSettlement   = ( isDynamicMode and ( inPriceAnchor == AssetLib.PriceAnchor.PreviousDaySettlement ) and inUseCustomSettlement ),
-    customSettlementPrice = inCustomSettlementPrice
+    customSettlementPrice = inCustomSettlementPrice,
+    fetchDailySettlement  = isDailySettlementNeeded,
+    fetchWeekly           = isWeeklyFetchNeeded,
+    fetchMonthly          = isMonthlyFetchNeeded
 )
 
 if ( barstate.islast )
@@ -172,6 +185,7 @@ if ( barstate.islast )
         LevelSettings.PriceScaleMode                   := inPriceScaleMode
         LevelSettings.MaxPartitions                    := inMaxPartitions
         LevelSettings.ShowHistoricalInnerLevels        := inShowHistInner
+        LevelSettings.ExtendLeft                       := inExtendLeft
 
         LevelSettings.ShowRangeBoundaries              := inShowBoundaries
         LevelSettings.ShowHigherPo3Confluence          := inShowHigherPo3
@@ -223,7 +237,9 @@ if ( barstate.islast )
         LevelSettings.LabelFormat                      := inLabelFormat
         LevelSettings.RightOffsetBars                  := inRightOffsetBars
 
-        Partitions.update(Asset, LevelSettings, close)
+        int fixedRangeStartTime = timeframe.isintraday ? CurrentSessionOpenTime : higherTimeFrameStartTime
+
+        Partitions.update(Asset, LevelSettings, close, fixedRangeStartTime)
         GoldbachDrawings.synchronizeDrawings(Partitions, LevelSettings)
 
 
@@ -251,7 +267,7 @@ if ( inEnableIndicator and inEnablePineLogs and barstate.islast )
         )
 
         if ( not( na(hierarchy) ) )
-            log.info("PO3 Hierarchy: 3^{0} = {1} | EffectivePO3={2} | SpanInPrice={3} | SubSteps=[{4}, {5}, {6}, {7}] | ADR(20)={8} | AWR(12)={9}",
+            log.info("PO3 Hierarchy: 3^{0} = {1} | EffectivePO3={2} | SpanInPrice={3} | SubSteps=[{4}, {5}, {6}, {7}]",
                 str.tostring(hierarchy.PowerExponent),
                 str.tostring(int(hierarchy.BasePo3Number)),
                 str.tostring(hierarchy.EffectivePo3),
@@ -259,9 +275,7 @@ if ( inEnableIndicator and inEnablePineLogs and barstate.islast )
                 str.tostring(int(hierarchy.OneStepLowerPo3)),
                 str.tostring(int(hierarchy.TwoStepsLowerPo3)),
                 str.tostring(int(hierarchy.ThreeStepsLowerPo3)),
-                str.tostring(int(hierarchy.FourStepsLowerPo3)),
-                formatPriceValue(Asset.AverageDailyRange),
-                formatPriceValue(Asset.AverageWeeklyRange)
+                str.tostring(int(hierarchy.FourStepsLowerPo3))
             )
 
         if ( not( na(activePartition) ) )
