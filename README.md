@@ -4,8 +4,9 @@
 ![Platform](https://img.shields.io/badge/Platform-TradingView-131722?style=flat-square&logo=tradingview&logoColor=white)
 
 Quantitative market-structure libraries and precision **Pine Script v6**
-indicators for time-synchronized intermarket divergence, liquidity, and price
-delivery.
+indicators for time-synchronized intermarket divergence, exchange-settled
+circuit breaker dealing ranges, Power-of-3 (`PO3`) partitions, liquidity, and
+price delivery.
 
 ---
 
@@ -14,16 +15,18 @@ delivery.
 **Market-Mechanics** is a modular TradingView suite engineered in
 **Pine Script v6**.
 
-Instead of duplicating logic inside monolithic indicators, every core
-price-action primitive is isolated into its own strongly typed library and
-orchestrated by a central multi-asset engine:
+Instead of duplicating logic inside monolithic indicators, core market-structure
+and session primitives are isolated into strongly typed libraries alongside
+standalone zero-dependency production tools:
 
-- **Strict Time Alignment** — Cross-asset and multi-timeframe structures are
-  evaluated on exact synchronized bar timestamps.
+- **Strict Time & Session Alignment** — Cross-asset structures, `America/New_York`
+  settlement rollovers (`16:00 ET` CME cut, `18:00 ET` Globex open), and
+  multi-timeframe anchors are evaluated on exact bar timestamps.
 - **Live & Replay Safe** — State management is built with `varip` persistence
-  to behave consistently across historical bars, live intrabar ticks, session
-  boundaries, and multi-asset Bar Replay.
-- **Modular Primitives** — Asset pairing, fractal timeframe mapping, candle
+  to behave consistently across historical bars, live intrabar ticks, early-close
+  holidays, session boundaries, and Bar Replay.
+- **Modular Primitives** — Asset classification & official settlement tracking,
+  Power-of-3 (`PO3`) Trifecta partitions, fractal timeframe mapping, candle
   aggregation, liquidity swings, imbalances (`FVG` / `VI` / `NDOG` / `NWOG`),
   order blocks, and intermarket divergence each live in dedicated libraries.
 - **Diff-Synced Rendering** — Chart drawings update in place rather than
@@ -35,22 +38,25 @@ orchestrated by a central multi-asset engine:
 
 ```text
 Market-Mechanics/
-├── indicators/                 # Production Indicators
-│   └── Parallax.pine           # Intermarket divergence & PSP indicator
+├── indicators/                       # Production Indicators
+│   ├── Parallax.pine                 # Intermarket divergence & PSP indicator
+│   ├── CircuitBreakerRanges.pine     # Settlement-anchored ±CB dealing ranges
+│   └── GoldbachMatrix.pine           # PO3 dealing ranges & Trifecta layers
 │
-├── libraries/                  # Core Pine Script v6 Libraries (dependency order)
-│   ├── HelperLibrary.pine      # Composite keys, lookback scopes & utilities
-│   ├── AssetLibrary.pine       # Triad / pair auto-detection & symbol resolution
-│   ├── TimeFrameLibrary.pine   # Fractal timeframe hierarchy & calendar mapping
-│   ├── CandleLibrary.pine      # OHLC state, LTF-to-HTF merging & storage
-│   ├── SwingLibrary.pine       # Structural swings, sweep/break state & extremes
-│   ├── GapLibrary.pine         # FVG, VI, NDOG & NWOG lifecycle + inversion
-│   ├── OrderBlockLibrary.pine  # Order blocks, mitigation & breaker conversion
-│   ├── SmtLibrary.pine         # Divergence candidates, ranking & rendering
-│   └── EngineLibrary.pine      # Multi-asset, multi-timeframe orchestrator
+├── libraries/                        # Core Pine Script v6 Libraries (dependency order)
+│   ├── HelperLibrary.pine            # Composite keys, lookback scopes & utilities
+│   ├── AssetLibrary.pine             # Asset classes, pairing & official settlements
+│   ├── GoldbachLibrary.pine          # PO3 partitions & Trifecta layer rendering
+│   ├── TimeFrameLibrary.pine         # Fractal timeframe hierarchy & calendar mapping
+│   ├── CandleLibrary.pine            # OHLC state, LTF-to-HTF merging & storage
+│   ├── SwingLibrary.pine             # Structural swings, sweep/break state & extremes
+│   ├── GapLibrary.pine               # FVG, VI, NDOG & NWOG lifecycle + inversion
+│   ├── OrderBlockLibrary.pine        # Order blocks, mitigation & breaker conversion
+│   ├── SmtLibrary.pine               # Divergence candidates, ranking & rendering
+│   └── EngineLibrary.pine            # Multi-asset, multi-timeframe orchestrator
 │
-├── sandbox/                    # Test harnesses & R&D prototypes
-└── VERSIONS.md                 # Published TradingView version registry
+├── sandbox/                          # Test harnesses & R&D prototypes
+└── VERSIONS.md                       # Published TradingView version registry
 ```
 
 ---
@@ -65,6 +71,24 @@ Market-Mechanics/
   paired and triad instruments across aligned chart and higher fractal
   timeframes.
 
+- **[`Circuit Breaker Ranges`](https://www.tradingview.com/script/rwKzM42z-Circuit-Breaker-Ranges/)**
+  Self-contained institutional dealing-range indicator anchored to official
+  exchange settlement (`EQ`). Automatically classifies instruments (US/EU/JP
+  Equity Indices, Metals, Energy, FX, Crypto, Equities), tracks live afternoon
+  settlement rollovers (`16:00 ET` CME cut) and early-close holiday holds, and
+  projects **Twin Tower (`IMP 10 / 24 / 36`)**, **Single Range (`7-6-7`)**, and
+  **CME Official Hard Limit (`±7% / -13% / -20%`)** structures with live breach
+  telemetry.
+
+- **`Goldbach Matrix`**
+  Power-of-3 (`3^n`) dealing-range and **Trifecta Layer** indicator powered by
+  `AssetLibrary` and `GoldbachLibrary`. Supports both **Fixed Base-0 (`ODR`)**
+  and **Dynamic Anchor (`EQ`)** partitions (`Previous Day Settlement`, `Day Open`,
+  `Regular Open/Close`, `Week Open`, `Month Open`) across the symmetric
+  **Liquidity (`[03/07/11]` & `GIP [17]`)**, **Flow (`[23/29/35]`)**, and
+  **Rebalance (`[41/47/50/53/59]`)** layers with higher-`PO3` boundary
+  confluence.
+
 ### Libraries (`libraries/`)
 
 - **`HelperLibrary`**
@@ -74,9 +98,17 @@ Market-Mechanics/
   processing cleanly.
 
 - **`AssetLibrary`**
-  Handles instrument identification and automatic pairing across index futures,
-  micro futures, energies, metals, crypto, and FX. Supports both 3-asset triads
-  and 2-asset pairs alongside custom ticker overrides and symbol normalization.
+  Zero-dependency instrument classification, automatic triad/pair resolution,
+  and session/settlement state machine across index futures, micro futures,
+  energies, metals, crypto, FX, and equities — tracking `TradingDayInfo`,
+  `TradingWeekInfo`, `TradingMonthInfo`, RTH boundaries, early-close holidays,
+  and official exchange settlements.
+
+- **`GoldbachLibrary`**
+  Implements Power-of-3 (`PO3`) hierarchy scaling, `Fixed Base-0` and
+  `Dynamic Anchor` partition lifecycles, Trifecta layer (`Liquidity`, `Flow`,
+  `Rebalance`) level generation, `Algo 1 / Algo 2` filters, higher-`PO3`
+  boundary matching, and diff-synced `DrawingsHolder` rendering.
 
 - **`TimeFrameLibrary`**
   Models the institutional timeframe hierarchy (`1m` through `3M`), converting
