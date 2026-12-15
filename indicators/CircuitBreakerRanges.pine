@@ -95,7 +95,7 @@ const string TT_CE_LINE     = "Visibility, color, and line style for 50% Consequ
 const string TT_IMP_LINE    = "Visibility, color, and line style for IMP 10 / 24 / 36 (14%, 26%, 40%, 60%, 74%, 86%) or 7-6-7 internal subdivisions."
 const string TT_ZONE_FILL   = "Highlights the central IMP 10 (40%–60% FLOUT) / 10% liquidity void band inside each range."
 const string TT_HIST_INNER  = "When enabled, renders internal CE and IMP subdivisions on historical sessions in addition to the active session."
-const string TT_LABELS      = "Displays right-edge level tags and prices on the active session, offset N bars to the right of the current candle."
+const string TT_LABELS      = "Displays right-edge level tags on the active session, offset N bars to the right of the current candle."
 const string TT_TABLE       = "Displays a compact summary table with auto-detected asset class, Settlement price, CB width, session window, and breach status."
 
 
@@ -117,7 +117,7 @@ float  inCustomFixPrice  = input.float(0.0,            "",                 minva
 bool   inHoldEarlyClose  = input.bool(true,            "Hold Prior Settlement on Early-Close Holidays",                                    group = GRP_CB, tooltip = TT_HOLIDAY, active = inEnableIndicator)
 
 // 2. Levels & History
-int           inDaysToShow       = input.int(3,                    "Sessions to Display", minval = 1, maxval = MAX_HIST_SESSIONS, group = GRP_LEVELS, tooltip = TT_HIST, active = inEnableIndicator)
+int           inDaysToShow       = input.int(1,                    "Sessions to Display", minval = 1, maxval = MAX_HIST_SESSIONS, group = GRP_LEVELS, tooltip = TT_HIST, active = inEnableIndicator)
 
 bool          inShowFixLine      = input.bool(true,                "Settlement (EQ)",     inline = "fixSty", group = GRP_LEVELS, active = inEnableIndicator)
 color         inFixColor         = input.color(#F23645FF,          "",                    inline = "fixSty", group = GRP_LEVELS, active = ( inEnableIndicator and inShowFixLine ))
@@ -132,7 +132,7 @@ color         inCeColor          = input.color(#FF9800FF,           "",         
 LineStyleType inCeStyle          = input.enum(LineStyleType.Dashed, "",                   inline = "ceSty",  group = GRP_LEVELS, tooltip = TT_CE_LINE, active = ( inEnableIndicator and inShowCeLevels and ( inLayoutMode != LAYOUT_CME ) ))
 
 bool          inShowImpLevels    = input.bool(true,                 "IMP / 7-6-7 Levels", inline = "impSty", group = GRP_LEVELS, active = inEnableIndicator)
-color         inImpColor         = input.color(#636363FF,           "",                   inline = "impSty", group = GRP_LEVELS, active = ( inEnableIndicator and inShowImpLevels ))
+color         inImpColor         = input.color(#222222FF,           "",                   inline = "impSty", group = GRP_LEVELS, active = ( inEnableIndicator and inShowImpLevels ))
 LineStyleType inImpStyle         = input.enum(LineStyleType.Dotted, "",                   inline = "impSty", group = GRP_LEVELS, tooltip = TT_IMP_LINE, active = ( inEnableIndicator and inShowImpLevels ))
 
 bool          inShowImpZoneFill  = input.bool(true,                 "Shade IMP 10 / Void", inline = "zoneFl", group = GRP_LEVELS, active = ( inEnableIndicator and ( inLayoutMode != LAYOUT_CME ) ))
@@ -143,9 +143,10 @@ bool          inShowHistInner    = input.bool(true,                 "Show Inner 
 // 3. Labels & Info Table
 bool   inShowLabels      = input.bool(true,        "Show Right-Edge Labels", inline = "lblRow", group = GRP_DISPLAY, active = inEnableIndicator)
 int    inRightOffsetBars = input.int(3,            "", minval = 0, maxval = 30, inline = "lblRow", group = GRP_DISPLAY, tooltip = TT_LABELS, active = ( inEnableIndicator and inShowLabels ))
+bool   inShowLabelPrices = input.bool(false,       "Show Prices on Labels",                     group = GRP_DISPLAY, active = ( inEnableIndicator and inShowLabels ))
 bool       inShowTable       = input.bool(true,             "Show Info Table",        inline = "tblRow", group = GRP_DISPLAY, active = inEnableIndicator)
 string     inTablePos        = input.string("Bottom Right", "",                       options = ["Bottom Right", "Top Right", "Top Left", "Bottom Left"], inline = "tblRow", group = GRP_DISPLAY, active = ( inEnableIndicator and inShowTable ))
-TableTheme inTableTheme      = input.enum(TableTheme.Light, "",                       inline = "tblRow", group = GRP_DISPLAY, tooltip = TT_TABLE, active = ( inEnableIndicator and inShowTable ))
+TableTheme inTableTheme      = input.enum(TableTheme.Dark,  "",                       inline = "tblRow", group = GRP_DISPLAY, tooltip = TT_TABLE, active = ( inEnableIndicator and inShowTable ))
 
 
 //====================================================================
@@ -645,7 +646,7 @@ synchronizeSessionCycleDrawings(SessionCycle cycle, AssetProfile profile, bool i
 
                 bool showThisLabel = ( inShowLabels and spec.ShowLabel and ( isCurrentSession or ( spec.Role == LevelRole.Fix ) ) )
                 if ( showThisLabel )
-                    string lblText = spec.Tag + "  " + str.tostring(spec.Price, format.mintick)
+                    string lblText = inShowLabelPrices ? ( spec.Tag + "  " + str.tostring(spec.Price, format.mintick) ) : spec.Tag
                     if ( na(d.Label) )
                         d.Label := label.new(
                             x         = x2,
